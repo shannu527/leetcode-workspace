@@ -1,0 +1,368 @@
+import { StrictMode, useEffect, useMemo, useRef, useState } from 'react'
+import { createRoot } from 'react-dom/client'
+import {
+  Activity, ArrowRight, CalendarDays, CalendarRange, ChevronDown, Cloud, Code2, ExternalLink, FileSpreadsheet,
+  History as HistoryIcon, LayoutGrid, LogOut, Menu, Monitor, Moon, PanelLeftClose, PanelLeftOpen, PlusCircle, RefreshCw,
+  Settings as SettingsIcon, Sun, X, Zap,
+} from 'lucide-react'
+import { Analytics, Dashboard, DayPanel } from './dashboard'
+import { authorize, loadIdentity, type Session } from './google'
+import {
+  activeRevisions, eligible, emptyTracker, type Completion, type Draft, type Registration, type Revision,
+  type Tracker, dateValid, todayAt, validateDraft, weekStart,
+} from './model'
+import { SheetsRepository, sheetUrl, TrackerPrivacyError } from './repository'
+import { parseCatalog } from './catalog'
+import { type Destination, Empty, Notice, Section } from './ui'
+import { freshDraft, History, NewProblems, Planning, readFile, Recall } from './workflows'
+import '@fontsource-variable/inter'
+import './styles.css'
+
+type Theme = 'day' | 'night' | 'system'
+const clientId = import.meta.env.VITE_GOOGLE_CLIENT_ID ?? ''
+const navigation = [
+  { label: 'Overview', icon: LayoutGrid },
+  { label: 'Today’s Revisions', icon: CalendarDays },
+  { label: 'Quick Revision', icon: Zap },
+  { label: 'New Problems', icon: PlusCircle },
+  { label: 'Performance Analytics', icon: Activity },
+  { label: 'Revision History', icon: HistoryIcon },
+  { label: 'Weekly Planning', icon: CalendarRange },
+  { label: 'Settings', icon: SettingsIcon },
+] as const
+function themePreference(): Theme {
+  const stored = localStorage.getItem('slate-theme')
+  return stored === 'day' || stored === 'night' ? stored : 'system'
+}
+function errorText(error: unknown) {
+  return error instanceof Error ? error.message : 'Something went wrong. Try syncing again.'
+}
+
+function App() {
+  const [theme, setTheme] = useState<Theme>(themePreference)
+  const [session, setSession] = useState<Session>()
+  const [permission, setPermission] = useState(false)
+  const [tracker, setTracker] = useState<Tracker>(emptyTracker)
+  const [workbook, setWorkbook] = useState('')
+  const [choices, setChoices] = useState<{ id: string; name: string }[]>([])
+  const [needsCreate, setNeedsCreate] = useState(false)
+  const [identityReady, setIdentityReady] = useState(false)
+  const [page, setPage] = useState<Destination>('Overview')
+  const [collapsed, setCollapsed] = useState(false)
+  const [mobileNav, setMobileNav] = useState(false)
+  const [date, setDate] = useState(todayAt)
+  const [start, setStart] = useState(() => weekStart(todayAt()))
+  const [selected, setSelected] = useState<string>()
+  const [draft, setDraft] = useState<Draft>(() => freshDraft())
+  const [dirty, setDirty] = useState(false)
+  const [message, setMessage] = useState<{ value: string; error: boolean }>()
+  const [busy, setBusy] = useState(false)
+  const [online, setOnline] = useState(navigator.onLine)
+  const [update, setUpdate] = useState<ServiceWorker>()
+  const lock = useRef(false)
+  const attempt = useRef('')
+  const generation = useRef(0)
+  const repository = useMemo(() => session ? new SheetsRepository(session, () => setSession(undefined)) : undefined, [session])
+  const queue = eligible(tracker, todayAt())
+  const revision = activeRevisions(tracker).find(r => r.id === selected) ?? queue[0]
+  const completed = revision ? tracker.completions[revision.id] : undefined
+  const canSave = Boolean(workbook && repository && online && permission)
+
+  function report(value: string, error = false) { setMessage({ value, error }) }
+  async function run(operation: () => Promise<void>) {
+    if (lock.current) return false
+    lock.current = true
+    generation.current += 1
+    setBusy(true)
+    setMessage(undefined)
+    try { await operation(); return true }
+    catch (error) {
+      if (error instanceof TrackerPrivacyError) { setPermission(false); setTracker(emptyTracker) }
+      report(errorText(error), true)
+      return false
+    }
+    finally { lock.current = false; setBusy(false) }
+  }
+  useEffect(() => {
+    const media = window.matchMedia('(prefers-color-scheme: dark)')
+    function apply() {
+      const resolved = theme === 'system' ? media.matches ? 'night' : 'day' : theme
+      document.documentElement.dataset.theme = resolved
+      document.querySelector('meta[name="theme-color"]')?.setAttribute('content', resolved === 'night' ? '#141618' : '#F5F6F8')
+    }
+    localStorage.setItem('slate-theme', theme)
+    apply()
+    media.addEventListener('change', apply)
+    return () => media.removeEventListener('change', apply)
+  }, [theme])
+  useEffect(() => {
+    if (!clientId) return
+    loadIdentity().then(() => setIdentityReady(true)).catch(() => setIdentityReady(false))
+  }, [])
+  useEffect(() => {
+    const state = () => setOnline(navigator.onLine)
+    window.addEventListener('online', state)
+    window.addEventListener('offline', state)
+    return () => { window.removeEventListener('online', state); window.removeEventListener('offline', state) }
+  }, [])
+  useEffect(() => {
+    if (!dirty) return
+    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = '' }
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [dirty])
+  useEffect(() => {
+    if (!session) return
+    const expiration = window.setTimeout(() => setSession(undefined), Math.max(0, session.expires - Date.now() - 5000))
+    return () => window.clearTimeout(expiration)
+  }, [session])
+  useEffect(() => {
+    if (!import.meta.env.PROD || !('serviceWorker' in navigator)) return
+    let mounted = true
+    navigator.serviceWorker.register(import.meta.env.BASE_URL + 'sw.js').then(registration => {
+      if (mounted && registration.waiting && navigator.serviceWorker.controller) setUpdate(registration.waiting)
+      registration.addEventListener('updatefound', () => {
+        const worker = registration.installing
+        worker?.addEventListener('statechange', () => {
+          if (mounted && worker.state === 'installed' && navigator.serviceWorker.controller) setUpdate(worker)
+        })
+      })
+    }).catch(() => { /* Hosting can still work without installation support. */ })
+    return () => { mounted = false }
+  }, [])
+  useEffect(() => {
+    if (!repository || !workbook || !online || !permission) return
+    let alive = true
+    const refresh = () => {
+      if (lock.current || document.visibilityState !== 'visible') return
+      const snapshot = generation.current
+      repository.open(workbook).then(data => {
+        if (alive && !lock.current && snapshot === generation.current) setTracker(data)
+      }).catch(error => {
+        if (alive && snapshot === generation.current && error instanceof TrackerPrivacyError) {
+          setPermission(false); setTracker(emptyTracker); setMessage({ value: error.message, error: true })
+        }
+      })
+    }
+    const id = window.setInterval(refresh, 60000)
+    window.addEventListener('focus', refresh)
+    return () => { alive = false; window.clearInterval(id); window.removeEventListener('focus', refresh) }
+  }, [repository, workbook, online, permission])
+  function setReviewDate(value: string) { if (dateValid(value)) { setDate(value); setStart(weekStart(value)) } }
+  function selectWeek(value: string) { setStart(value); setDate(value === weekStart(todayAt()) ? todayAt() : value) }
+  function leaveDraft() { return !dirty || window.confirm('Discard the unsaved revision draft?') }
+  function resetDraft(value = freshDraft()) { setDraft(value); setDirty(false); attempt.current = '' }
+  function go(destination: Destination) {
+    if (destination === page) { setMobileNav(false); return }
+    if (busy || !leaveDraft()) return
+    resetDraft()
+    setSelected(undefined)
+    setPage(destination)
+    setMessage(undefined)
+    setMobileNav(false)
+    window.scrollTo(0, 0)
+  }
+  function open(revision: Revision) {
+    if (busy || !leaveDraft()) return
+    resetDraft()
+    setSelected(revision.id)
+    setPage('Quick Revision')
+    setMessage(undefined)
+    window.scrollTo(0, 0)
+  }
+  function change(value: Draft) {
+    setDraft(value)
+    setDirty(true)
+    attempt.current ||= crypto.randomUUID()
+    if (revision) setSelected(revision.id)
+  }
+  async function openWorkbook(repo: SheetsRepository, id: string) {
+    const data = await repo.open(id)
+    if (workbook && workbook !== id) {
+      resetDraft()
+      setSelected(undefined)
+      selectWeek(weekStart(todayAt()))
+      setPage('Overview')
+    }
+    setWorkbook(id)
+    setPermission(true)
+    setTracker(data)
+    setChoices([])
+    setNeedsCreate(false)
+  }
+  async function find(repo: SheetsRepository) {
+    const files = await repo.discover()
+    const existing = files.find(file => file.id === workbook)
+    if (existing || files.length === 1) await openWorkbook(repo, (existing ?? files[0]).id)
+    else { setWorkbook(''); setTracker(emptyTracker); setSelected(undefined); setChoices(files); setNeedsCreate(!files.length) }
+  }
+  function connect() {
+    if (!clientId) return
+    void run(async () => {
+      if (!identityReady) {
+        await loadIdentity()
+        setIdentityReady(true)
+        report('Google sign-in is ready. Select Connect Google to continue.')
+        return
+      }
+      const authorization = await authorize(clientId)
+      const repo = new SheetsRepository(authorization, () => setSession(undefined))
+      setPermission(false)
+      setSession(authorization)
+      await find(repo)
+    })
+  }
+  function sync() {
+    if (!repository) { connect(); return }
+    void run(async () => {
+      if (workbook) {
+        setPermission(false)
+        setTracker(await repository.open(workbook))
+        setPermission(true)
+      }
+      else await find(repository)
+      report('Synced with Google Sheets.')
+    })
+  }
+  function disconnect() {
+    if (!leaveDraft()) return
+    setWorkbook(''); setTracker(emptyTracker); setSession(undefined); setChoices([]); setNeedsCreate(false)
+    resetDraft(); setSelected(undefined); setPage('Overview'); setMessage(undefined)
+  }
+  function save(next: boolean) {
+    if (!revision || !repository || !canSave || completed) return
+    const invalid = validateDraft(draft, revision, tracker)
+    if (invalid) { report(invalid, true); window.scrollTo(0, 0); return }
+    if (draft.actualDate < revision.slot && !eligible(tracker, draft.actualDate).some(r => r.id === revision.id)) {
+      report('Pull forward only the next eligible revision when there is time in the daily budget.', true)
+      window.scrollTo(0, 0)
+      return
+    }
+    const completion: Completion = { ...draft, id: revision.id, attempt: attempt.current || crypto.randomUUID(), predicted: draft.predicted!, minutes: draft.minutes! }
+    attempt.current = completion.attempt
+    void run(async () => {
+      const data = await repository.save(workbook, completion, revision.slot)
+      setTracker(data)
+      resetDraft()
+      const following = eligible(data, todayAt())[0]
+      setSelected(next && following ? following.id : revision.id)
+      report(next && !following ? 'Revision saved. No pending revision is eligible for today.' : 'Revision saved to your Google Sheet.')
+      window.scrollTo(0, 0)
+    })
+  }
+  function register(registration: Registration, id: string) {
+    return run(async () => {
+      if (!repository || !canSave) return
+      setTracker(await repository.register(workbook, registration, id))
+      report('Problem registered in your Google Sheet.')
+    })
+  }
+  const privateUrl = workbook && session && permission ? sheetUrl(workbook) : undefined
+  const connectCard = !canSave && online && (!workbook || !session || !permission) ? <div className="connect-card panel">
+    <span className="connect-icon"><FileSpreadsheet size={22} /></span>
+    <div className="connect-copy"><h2>{needsCreate && repository ? 'Create your private tracker' : choices.length && repository ? 'Choose your tracker' : workbook ? 'Reconnect to Google Sheets' : 'Connect your private tracker'}</h2>
+      <p>{needsCreate && repository ? 'Your revision data will be stored in a new private spreadsheet.' : clientId ? 'Use your Google account to sync revisions across devices.' : 'Configure a Google OAuth client to connect and sync your tracker.'}</p></div>
+    {choices.length > 0 && repository ? <div className="choice-buttons">{choices.map((file, i) => <button key={file.id} className="button secondary" disabled={busy} onClick={() => {
+      if (leaveDraft()) void run(() => openWorkbook(repository, file.id))
+    }}>{file.name} {i + 1}</button>)}</div>
+      : needsCreate && repository ? <button className="button primary" disabled={busy} onClick={() => void run(async () => {
+        const id = await repository.create()
+        await openWorkbook(repository, id)
+        report('Private tracker created. Import your approved plan in Weekly Planning.')
+      })}>Create tracker <ArrowRight size={16} /></button>
+        : <button className="button primary" disabled={busy} onClick={() => clientId ? connect() : go('Settings')}>{clientId ? 'Connect Google' : 'Connection settings'} <ArrowRight size={16} /></button>}
+  </div> : undefined
+
+  return <div className={'app-layout' + (collapsed ? ' sidebar-small' : '')}>
+    <a href="#content" className="skip-link">Skip to content</a>
+    {mobileNav && <button className="mobile-scrim" aria-label="Close navigation" onClick={() => setMobileNav(false)} />}
+    <aside className={'sidebar' + (mobileNav ? ' mobile-open' : '')}>
+      <button className="brand" onClick={() => go('Overview')} title="Overview"><span className="brand-mark"><Code2 size={23} /></span>
+        <span className="brand-text"><strong>LeetCode Workspace</strong>{' '}<small>Interview preparation</small></span>
+      </button>
+      <nav className="sidebar-nav" aria-label="Workspace">
+        <div className="nav-label">Workspace</div>
+        {navigation.map(({ label, icon: Icon }) => <button key={label} className={page === label ? 'nav-active' : ''} title={label} aria-current={page === label ? 'page' : undefined}
+          onClick={() => go(label)}><Icon size={18} /><span>{label}</span></button>)}
+      </nav>
+      <div className="sidebar-footer">
+        <button className="footer-theme" onClick={() => go('Settings')} title="Appearance"><span className="footer-theme-icon">{theme === 'night' ? <Moon size={17} /> : theme === 'day' ? <Sun size={17} /> : <Monitor size={17} />}</span><span><strong>Appearance</strong><small>{theme[0].toUpperCase() + theme.slice(1)} theme</small></span><ChevronDown size={14} /></button>
+      </div>
+    </aside>
+    <div className="main-area">
+      <header className="topbar">
+        <div className="breadcrumbs">
+          <button className="icon-button mobile-toggle" aria-label={mobileNav ? 'Close menu' : 'Open menu'} aria-expanded={mobileNav} onClick={() => setMobileNav(!mobileNav)}>{mobileNav ? <X size={20} /> : <Menu size={20} />}</button>
+          <button className="icon-button collapse-toggle" aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'} onClick={() => setCollapsed(!collapsed)}>{collapsed ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={18} />}</button>
+          <span className="crumb-home">Workspace</span><span className="crumb-divider">/</span><strong>{page}</strong>
+        </div>
+        <div className="top-actions">
+          <span className={'sync-state' + (canSave ? ' connected' : '')}><span />{!online ? 'Offline' : canSave ? 'Google Sheets' : 'Disconnected'}</span>
+          <button className="icon-button" aria-label="Sync Google Sheets" disabled={busy || !online || (!repository && !clientId)} onClick={sync}><RefreshCw size={17} /></button>
+        </div>
+      </header>
+      <main id="content" className="main-content" tabIndex={-1}>
+        {!online && <Notice kind="error">Offline. Only data already loaded is visible. Revision drafts stay in this tab until saved.</Notice>}
+        {message && <div className="banner"><Notice kind={message.error ? 'error' : 'success'}>{message.value}</Notice><button className="icon-button dismiss" aria-label="Dismiss message" onClick={() => setMessage(undefined)}><X size={16} /></button></div>}
+        {update && <Notice>App update available. <button className="button secondary compact" onClick={() => {
+          if (!leaveDraft()) return
+          navigator.serviceWorker.addEventListener('controllerchange', () => location.reload(), { once: true })
+          update.postMessage('activate')
+        }}>Reload to update</button></Notice>}
+        {busy && !workbook && <div className="skeleton" role="status" aria-label="Connecting to Google Sheets" />}
+        {page !== 'Overview' && page !== 'Settings' && connectCard}
+        {page === 'Overview' && <Dashboard tracker={tracker} start={start} selectWeek={selectWeek} date={date} selectDate={setReviewDate} open={open}
+          recall={() => go('Quick Revision')} add={() => go('New Problems')} plan={() => go('Weekly Planning')} connect={connectCard} />}
+        {page === 'Today’s Revisions' && <>
+          <div className="page-heading"><div><h1>Today’s revisions</h1><p>Review overdue work first and plan within your 60-minute budget.</p></div><button className="button primary" onClick={() => go('Quick Revision')}>Start revision <ArrowRight size={16} /></button></div>
+          <DayPanel tracker={tracker} date={date} selectDate={setReviewDate} open={open} add={() => go('New Problems')} />
+        </>}
+        {page === 'Quick Revision' && (revision ? <Recall revision={revision} completion={completed} draft={draft} change={change} save={save}
+          busy={busy} canSave={canSave} index={queue.findIndex(r => r.id === revision.id)} total={queue.length} back={() => go('Today’s Revisions')} />
+          : <><div className="page-heading"><div><h1>Quick revision</h1><p>Practice one problem at a time.</p></div></div><Section title="Revision queue"><Empty title="No revision is eligible right now" detail="View your schedule or review an approved plan." action={<button className="button secondary" onClick={() => go('Weekly Planning')}>Weekly planning</button>} /></Section></>)}
+        {page === 'New Problems' && <NewProblems tracker={tracker} register={register} busy={busy} canSave={canSave} report={m => report(m, true)} />}
+        {page === 'Performance Analytics' && <Analytics tracker={tracker} />}
+        {page === 'Revision History' && <History tracker={tracker} open={open} />}
+        {page === 'Weekly Planning' && <Planning tracker={tracker} busy={busy} canSave={canSave} openSheet={privateUrl} report={report}
+          savePlan={input => run(async () => {
+            if (!repository) return
+            const data = await repository.importPlan(workbook, input)
+            setTracker(data); selectWeek(data.weeks.at(-1)!.start); report('Approved week imported.')
+          })} drill={week => void run(async () => {
+            if (!repository) return
+            setTracker(await repository.finishDrill(workbook, week)); report('Checkpoint drill completed.')
+          })} />}
+        {page === 'Settings' && <>
+          <div className="page-heading"><div><h1>Settings</h1><p>Manage your appearance, private tracker and problem catalog.</p></div></div>
+          <Section title="Appearance" detail="System follows the appearance setting on this device.">
+            <fieldset className="theme-picker" aria-label="Appearance">
+              {([{ value: 'day', Icon: Sun }, { value: 'night', Icon: Moon }, { value: 'system', Icon: Monitor }] as const).map(({ value, Icon }) =>
+                <label key={value}><input type="radio" name="theme" checked={theme === value} onChange={() => setTheme(value)} /><span><Icon size={20} />{value}</span></label>)}
+            </fieldset>
+          </Section>
+          <Section title="Google Sheets" detail="The tracker uses Pacific calendar dates and syncs with your authorized Google account.">
+            {connectCard ?? <div className="form-actions inline">
+              {privateUrl && <a className="button secondary" href={privateUrl} target="_blank" rel="noreferrer"><FileSpreadsheet size={17} /> Open Google Sheet <ExternalLink size={14} /></a>}
+              <button className="button secondary" disabled={busy || !online} onClick={sync}><Cloud size={17} /> Sync now</button>
+              <button className="button secondary" disabled={busy} onClick={disconnect}><LogOut size={16} /> Disconnect</button>
+            </div>}
+            {!clientId && <p className="helper">Set the repository’s VITE_GOOGLE_CLIENT_ID and configure the published origin in Google Cloud. See the OAuth instructions in the repository.</p>}
+          </Section>
+          <Section title="Problem catalog" detail="Import verified public problem metadata as a JSON array. This replaces the private catalog extension.">
+            <p className="helper">Each record uses number, name, difficulty and the official slug.</p>
+            <label className={'file-control ' + (!canSave ? 'disabled' : '')}><FileSpreadsheet size={17} /> Import catalog
+              <input type="file" accept=".json,application/json" disabled={!canSave || busy} onChange={event => void run(async () => {
+                const data = await readFile(event)
+                if (data === undefined || !repository) return
+                if (!window.confirm('Replace the private catalog extension with this verified file?')) return
+                setTracker(await repository.saveCatalog(workbook, parseCatalog(data))); report('Catalog updated.')
+              })} />
+            </label>
+          </Section>
+        </>}
+      </main>
+    </div>
+  </div>
+}
+
+createRoot(document.getElementById('root')!).render(<StrictMode><App /></StrictMode>)
