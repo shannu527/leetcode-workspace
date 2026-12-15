@@ -155,3 +155,13 @@ vite.config.ts.timestamp-*
 .nx/cache
 .nx/workspace-data
 .nx/migrate-runs
+
+# Local OAuth configuration and private imports
+.env
+.env.*
+!.env.example
+*.private.json
+
+# Browser test output
+playwright-report/
+test-results/

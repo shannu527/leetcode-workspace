@@ -1,0 +1,263 @@
+import { useRef, useState } from 'react'
+import type { ChangeEvent, KeyboardEvent } from 'react'
+import { ArrowRight, Check, ChevronLeft, Clipboard, Clock3, Download, ExternalLink, FileUp, Info, ListChecks, Save, Search, Video } from 'lucide-react'
+import { combinedCatalog, searchCatalog } from './catalog'
+import {
+  type Completion, type Draft, type Problem, type Registration, type Revision, type Tracker,
+  activeRevisions, addDays, aggregate, CHECKPOINTS, dateLabel, dateRange, dateValid, daysOf, isSlow,
+  mockCandidate, pending, recommendations, score, todayAt, tracked, validatePlan, weakest,
+} from './model'
+import { CompletionStatus, Empty, format, Notice, RevisionRow, Section } from './ui'
+
+export function freshDraft(date = todayAt()): Draft {
+  return { predicted: null, checks: Array<boolean>(8).fill(false), followups: Array<boolean>(5).fill(false), minutes: null, notes: '', actualDate: date, peeked: false }
+}
+
+export function Recall({
+  revision, completion, draft, change, save, busy, canSave, index, total, back,
+}: {
+  revision: Revision; completion?: Completion; draft: Draft; change: (draft: Draft) => void
+  save: (next: boolean) => void; busy: boolean; canSave: boolean; index: number; total: number; back: () => void
+}) {
+  const value = completion ?? draft
+  const locked = Boolean(completion) || busy
+  const assessment = (kind: 'checks' | 'followups', labels: string[]) => labels.map((label, i) => {
+    const field = value[kind][i]
+    const state = completion ? field ? ' correct' : ' missed' : ''
+    return <label key={label} className={'check-option' + state}>
+      <input type="checkbox" checked={field} disabled={locked || value.predicted === null}
+        onChange={event => change({ ...draft, [kind]: draft[kind].map((item, index) => index === i ? event.target.checked : item) })} />
+      <span>{label}</span>{completion && <small>{field ? 'Correct' : 'Missed'}</small>}
+    </label>
+  })
+  return <>
+    <button className="back-link" onClick={back}><ChevronLeft size={17} /> Today’s revisions</button>
+    <div className="page-heading recall-heading"><div><h1>Quick revision</h1><p>{total > 0 && index >= 0 ? 'Revision ' + (index + 1) + ' of ' + total : 'Active recall and follow-up assessment'}</p></div></div>
+    <form onSubmit={event => { event.preventDefault(); save(false) }} className="recall-form">
+      <div className={'panel problem-heading ' + (revision.type === 'Mock' ? 'mock-card' : '')}>
+        <span className="week-icon">{revision.type === 'Mock' ? <Video size={21} /> : <ListChecks size={21} />}</span>
+        <div><div className="problem-no">#{revision.number}{revision.type === 'Mock' ? ' · Sunday mock' : ''}</div><h2>{revision.name}</h2>
+          <p><span>Scheduled {dateLabel(revision.date, { dateStyle: 'medium' })}</span><span><Clock3 size={14} /> {revision.limit} min limit</span></p>
+          {revision.slot !== revision.date && <p>Carried to {dateLabel(revision.slot)}</p>}</div>
+        <CompletionStatus revision={revision} completion={completion} />
+      </div>
+      <Section title="Predicted recall" detail="Before starting, how many checkpoints do you expect to recall?">
+        <fieldset className="prediction" disabled={locked} aria-label="Predicted recall score">
+          {Array.from({ length: 9 }, (_, i) => <label key={i}><input type="radio" name="predicted" value={i} checked={value.predicted === i} onChange={() => change({ ...draft, predicted: i })} /><span>{i}</span></label>)}
+        </fieldset>
+      </Section>
+      <div className="two-col recall-assessment">
+        <Section title="Recall checkpoints" detail="Mark each checkpoint you recalled correctly." action={<span className="pill">{score(value.checks)} / 8</span>}>
+          <div className="check-list">{assessment('checks', CHECKPOINTS.map((label, i) => 'C' + (i + 1) + '. ' + label))}</div>
+        </Section>
+        <Section title="Permanent follow-ups" detail="Use the five questions already documented for this problem." action={<span className="pill">{score(value.followups)} / 5</span>}>
+          <div className="check-list">{assessment('followups', Array.from({ length: 5 }, (_, i) => 'Q' + (i + 1)))}</div>
+        </Section>
+      </div>
+      <Section title="Revision details">
+        <div className="form-grid">
+          <label>Minutes taken<input required type="number" min="1" max="1440" value={value.minutes ?? ''} disabled={locked}
+            onChange={event => change({ ...draft, minutes: event.target.value ? event.target.valueAsNumber : null })} /></label>
+          <label>Actual revision date<input required type="date" max={todayAt()} value={value.actualDate} disabled={locked}
+            onChange={event => change({ ...draft, actualDate: event.target.value })} /></label>
+          <label className="wide">Revision notes<textarea required maxLength={5000} rows={4} disabled={locked} value={value.notes}
+            placeholder="Recall trigger and a short explanation for each missed checkpoint or follow-up." onChange={event => change({ ...draft, notes: event.target.value })} /></label>
+        </div>
+        {completion ? <div className="completion-details">
+          <span>Prediction gap <strong>{completion.predicted - score(completion.checks)}</strong></span>
+          <span>{isSlow(completion, revision) ? 'Time limit exceeded' : 'Within time limit'}</span>
+          {completion.peeked && <span>Answer viewed</span>}
+        </div> : <div className="recall-note">
+          <Info size={16} /><span>{draft.peeked ? 'Answer viewed. Revisit this problem on another day.' : 'If you viewed the answer externally, record it here before saving.'}</span>
+          <button type="button" className="button secondary compact" aria-pressed={draft.peeked} disabled={busy}
+            onClick={() => change({ ...draft, peeked: !draft.peeked })}>{draft.peeked ? 'Undo viewed status' : 'Record answer viewed'}</button>
+        </div>}
+      </Section>
+      {!completion && <div className="form-actions">
+        <button type="submit" className="button secondary" disabled={busy || !canSave}><Save size={16} /> Save revision</button>
+        <button type="submit" className="button primary" disabled={busy || !canSave} onClick={event => {
+          event.preventDefault()
+          if (event.currentTarget.form?.reportValidity()) save(true)
+        }}>Save &amp; next pending <ArrowRight size={16} /></button>
+      </div>}
+    </form>
+  </>
+}
+
+export function NewProblems({ tracker, register, busy, canSave, report }: {
+  tracker: Tracker; register: (registration: Registration, attempt: string) => Promise<boolean>
+  busy: boolean; canSave: boolean; report: (message: string) => void
+}) {
+  const [title, setTitle] = useState('')
+  const [chosen, setChosen] = useState<Problem>()
+  const [solved, setSolved] = useState(todayAt)
+  const [open, setOpen] = useState(false)
+  const [active, setActive] = useState(-1)
+  const attempt = useRef('')
+  const results = searchCatalog(combinedCatalog(tracker.catalog), title)
+  const duplicate = chosen && tracked(tracker).has(chosen.number)
+  const show = open && !chosen && title.trim().length > 0
+  function choose(problem: Problem) {
+    setChosen(problem)
+    setTitle(problem.name)
+    setOpen(false)
+    attempt.current = crypto.randomUUID()
+  }
+  function keyboard(event: KeyboardEvent<HTMLInputElement>) {
+    if (event.key === 'Escape') { setOpen(false); return }
+    if (!results.length || chosen) return
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault()
+      setOpen(true)
+      setActive(i => event.key === 'ArrowDown' ? Math.min(results.length - 1, i + 1) : Math.max(0, i - 1))
+    }
+    if (event.key === 'Enter' && show && active >= 0) { event.preventDefault(); choose(results[active]) }
+  }
+  return <>
+    <div className="page-heading"><div><h1>New problems</h1><p>Register solved problems once their five permanent follow-ups are documented.</p></div></div>
+    <Section title="Register a solved problem" className="narrow">
+      <form className="form-grid" onSubmit={async event => {
+        event.preventDefault()
+        if (!chosen || duplicate || !dateValid(solved) || solved > todayAt()) { report('Select a verified catalog entry and a valid solved date.'); return }
+        if (await register({ number: chosen.number, name: chosen.name, difficulty: chosen.difficulty, solved }, attempt.current)) {
+          setChosen(undefined); setTitle(''); setSolved(todayAt())
+        }
+      }}>
+        <div className="field wide"><label htmlFor="problem-title">Problem name</label>
+          <div className="combo">
+            <Search className="search-icon" size={18} />
+            <input id="problem-title" role="combobox" autoComplete="off" aria-autocomplete="list" aria-controls="problem-options" aria-expanded={show}
+              aria-activedescendant={show && active >= 0 ? 'problem-option-' + active : undefined} placeholder="Search by problem title"
+              value={title} onKeyDown={keyboard} onFocus={() => setOpen(true)} onBlur={() => setOpen(false)}
+              onChange={event => { setTitle(event.target.value); setChosen(undefined); setOpen(true); setActive(-1) }} />
+            {show && <ul id="problem-options" className="options" role="listbox" aria-label="Matching problem titles">
+              {results.length ? results.map((problem, i) => <li id={'problem-option-' + i} role="option" aria-selected={active === i} key={problem.number}
+                onMouseDown={event => event.preventDefault()} onClick={() => choose(problem)}><span>#{problem.number}</span> {problem.name}</li>)
+                : <li role="option" aria-disabled="true" aria-selected="false">No verified matches. Extend the catalog in Settings.</li>}
+            </ul>}
+          </div>
+          {chosen && <small className="helper"><Check size={14} /> Problem #{chosen.number} selected</small>}
+        </div>
+        <label className="wide">Solved date<input type="date" required max={todayAt()} value={solved} onChange={event => setSolved(event.target.value)} /></label>
+        {duplicate && <div className="wide"><Notice kind="error">This problem is already in your workspace.</Notice></div>}
+        <div className="wide"><button className="button primary" disabled={busy || !canSave || Boolean(duplicate) || !chosen}>Register problem <ArrowRight size={16} /></button></div>
+      </form>
+    </Section>
+    <Section title="Solved problem register">
+      {tracker.registrations.length ? [...tracker.registrations].sort((a, b) => b.solved.localeCompare(a.solved)).map(problem =>
+        <div className="stat-row" key={problem.number}><strong>#{problem.number} · {problem.name}</strong><span>{dateLabel(problem.solved)}</span></div>)
+        : <Empty title="No solved problems registered" />}
+    </Section>
+  </>
+}
+function download(data: unknown, name: string) {
+  const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }))
+  const link = document.createElement('a')
+  link.href = url; link.download = name; link.click()
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+export async function readFile(event: ChangeEvent<HTMLInputElement>) {
+  const file = event.target.files?.[0]
+  event.target.value = ''
+  if (!file) return undefined
+  if (file.size > 2_000_000) throw new Error('The JSON file exceeds 2 MB.')
+  return JSON.parse(await file.text()) as unknown
+}
+
+export function Planning({ tracker, busy, canSave, savePlan, openSheet, drill, report }: {
+  tracker: Tracker; busy: boolean; canSave: boolean; savePlan: (plan: unknown) => Promise<boolean>; openSheet?: string
+  drill: (start: string) => void; report: (message: string, error?: boolean) => void
+}) {
+  const [raw, setRaw] = useState('')
+  const [preview, setPreview] = useState<ReturnType<typeof validatePlan>>()
+  const candidates = recommendations(tracker)
+  const entries = Object.values(tracker.completions)
+  const weak = weakest(entries)
+  const last = tracker.weeks.at(-1)
+  const next = last ? addDays(last.start, 7) : undefined
+  const mock = next ? mockCandidate(tracker, addDays(next, 6)) : undefined
+  const drillDate = next && weak !== null ? next : undefined
+  const due = pending(tracker)
+  const stats = aggregate(entries)
+  const completedRevisions = activeRevisions(tracker).filter(r => tracker.completions[r.id])
+  const handoff = {
+    timezone: 'America/Los_Angeles', dailyBudget: 60, weeklyBudget: 420, nextWeekStart: next,
+    historicalWeeks: tracker.weeks, completedRevisions: completedRevisions.map(r => ({ ...r, assessment: tracker.completions[r.id] })),
+    outstandingRevisions: due, newProblems: tracker.registrations, retentionRecommendations: candidates,
+    firstRevisionCandidates: candidates.filter(p => p.reason === 'First revision'),
+    earlyRetryCandidates: candidates.filter(p => p.streak === 0 && p.reason !== 'First revision'),
+    weakestCheckpoint: weak === null ? null : CHECKPOINTS[weak], checkpointHitRates: stats.checkpoints,
+    followUpHitRates: stats.followups, predictionGap: stats.gap,
+    timeEfficiency: { averageMinutes: stats.minutes, withinLimit: completedRevisions.length ? completedRevisions.filter(r => !isSlow(tracker.completions[r.id], r)).length / completedRevisions.length : null },
+    proposedSundayMock: mock ?? null, proposedDrill: drillDate ? { date: drillDate, checkpoint: weak, minutes: 10 } : null,
+    planFormat: { start: 'YYYY-MM-DD (Monday)', revisions: [{ date: 'YYYY-MM-DD', number: 0, mock: false, carryId: 'Use original id for a carried revision' }], drill: { date: 'YYYY-MM-DD (weekday)', checkpoint: 'Zero-based checkpoint index, omit for Week 1 or no misses' } },
+  }
+  return <>
+    <div className="page-heading"><div><h1>Weekly planning</h1><p>Review recommendations, share your handoff in ChatGPT, and import an approved plan.</p></div>
+    {openSheet && <a className="button secondary" href={openSheet} target="_blank" rel="noreferrer">Open Google Sheet <ExternalLink size={15} /></a>}</div>
+    <div className="two-col">
+      <Section title="Planning handoff" detail="Includes private history and recommendations. Share with your own ChatGPT account.">
+        <div className="stat-row"><span>Outstanding revisions</span><strong>{due.length}</strong></div>
+        <div className="stat-row"><span>Weakest checkpoint</span><strong>{weak === null ? 'N/A' : CHECKPOINTS[weak]}</strong></div>
+        <div className="stat-row"><span>Average prediction gap</span><strong>{format(stats.gap)}</strong></div>
+        <div className="stat-row"><span>Proposed Sunday mock</span><strong>{mock?.name ?? 'N/A'}</strong></div>
+        <div className="stat-row"><span>Proposed 10-minute drill</span><strong>{drillDate && weak !== null ? CHECKPOINTS[weak] : 'N/A'}</strong></div>
+        <div className="form-actions inline">
+          <button className="button secondary compact" disabled={!canSave} onClick={async () => {
+            try { await navigator.clipboard.writeText(JSON.stringify(handoff, null, 2)); report('Handoff copied.') }
+            catch { report('Clipboard unavailable. Download the handoff instead.', true) }
+          }}><Clipboard size={15} /> Copy handoff</button>
+          <button className="button secondary compact" disabled={!canSave} onClick={() => download(handoff, 'weekly-handoff.json')}><Download size={15} /> Download JSON</button>
+        </div>
+      </Section>
+      <Section title="Revision recommendations" detail="Based on actual revision dates and recall outcomes.">
+        {candidates.length ? candidates.map(p => <div key={p.number} className="stat-row"><span><strong>{p.name}</strong><small>{p.reason}</small></span><span>{dateLabel(p.date)}</span></div>)
+          : <Empty title="No unscheduled candidates" detail="Newly solved and completed problems will appear here when eligible." />}
+      </Section>
+    </div>
+    <Section title="Import approved plan" detail="Review the plan before creating a weekly tab in your private tracker.">
+      <div className="form-grid">
+        <label className="wide">Approved plan JSON<textarea value={raw} rows={5} spellCheck={false} placeholder={'{ "start": "YYYY-MM-DD", "revisions": [ … ] }'}
+          onChange={event => { setRaw(event.target.value); setPreview(undefined) }} /></label>
+        <label className="file-control"><FileUp size={16} /> Choose JSON file
+          <input type="file" accept=".json,application/json" onChange={async event => {
+            try { const data = await readFile(event); if (data !== undefined) { setRaw(JSON.stringify(data, null, 2)); setPreview(undefined) } }
+            catch { report('Choose a valid JSON plan file under 2 MB.', true) }
+          }} />
+        </label>
+        <div><button className="button secondary" disabled={busy || !canSave || !raw.trim()} onClick={() => {
+          try { setPreview(validatePlan(JSON.parse(raw), tracker, combinedCatalog(tracker.catalog))) }
+          catch (error) { setPreview(undefined); report(error instanceof Error ? error.message : 'Invalid plan.', true) }
+        }}>Review plan</button></div>
+      </div>
+      {preview && <div className="plan-preview">
+        <h3>{dateRange(preview.plan.start)}</h3>
+        <p>{preview.revisions.length} revisions · {preview.revisions.reduce((sum, r) => sum + r.limit, 0) + (preview.plan.drill ? 10 : 0)} planned minutes</p>
+        {daysOf(preview.plan.start).map(date => <div className="stat-row" key={date}><span>{dateLabel(date, { weekday: 'short', month: 'short', day: 'numeric' })}</span>
+          <span>{preview.revisions.filter(r => r.slot === date).map(r => r.name + (r.type === 'Mock' ? ' (mock)' : '')).join(', ') || '—'}{preview.plan.drill?.date === date ? ' · 10-minute drill' : ''}</span></div>)}
+        <button className="button primary" disabled={busy || !canSave} onClick={async () => {
+          if (await savePlan(preview.plan)) { setPreview(undefined); setRaw('') }
+        }}><Check size={16} /> Approve and import</button>
+      </div>}
+    </Section>
+    {tracker.weeks.some(w => w.drill) && <Section title="Checkpoint drills">
+      {tracker.weeks.filter(w => w.drill).map(w => <div className="stat-row" key={w.start}><span>{w.title} · {CHECKPOINTS[w.drill!.checkpoint]}<small>{dateLabel(w.drill!.date)} · 10 min</small></span>
+        {w.drill!.completed ? <span className="pill positive">Completed</span> : <button className="button secondary compact" disabled={busy || !canSave || w.drill!.date > todayAt()} onClick={() => drill(w.start)}>Mark complete</button>}</div>)}
+    </Section>}
+  </>
+}
+
+export function History({ tracker, open }: { tracker: Tracker; open: (revision: Revision) => void }) {
+  const [filter, setFilter] = useState('')
+  return <>
+    <div className="page-heading"><div><h1>Revision history</h1><p>Review completed, pending and carried revisions by week.</p></div>
+      <select aria-label="Filter history by week" value={filter} onChange={event => setFilter(event.target.value)}>
+        <option value="">All weeks</option>{tracker.weeks.map(w => <option key={w.start} value={w.start}>{w.title}</option>)}
+      </select>
+    </div>
+    {tracker.weeks.length ? [...tracker.weeks].reverse().filter(w => !filter || w.start === filter).map(w => <Section key={w.start} title={w.title} detail={dateRange(w.start)}>
+      {w.revisions.map(revision => revision.carriedTo ? <div className="stat-row" key={revision.id}><span>#{revision.number} · {revision.name}</span><span>Carried to {dateLabel(revision.carriedTo)}</span></div>
+        : <RevisionRow key={revision.id} revision={revision} completion={tracker.completions[revision.id]} open={() => open(revision)} />)}
+    </Section>) : <Section title="Weekly records"><Empty title="No revision history" detail="Approved plans and assessments are stored by week." /></Section>}
+  </>
+}
