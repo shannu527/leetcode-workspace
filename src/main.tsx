@@ -150,7 +150,7 @@ function App() {
     window.addEventListener('focus', refresh)
     return () => { alive = false; window.clearInterval(id); window.removeEventListener('focus', refresh) }
   }, [repository, workbook, online, permission])
-  function setReviewDate(value: string) { if (dateValid(value)) { setDate(value); setStart(weekStart(value)) } }
+  function setReviewDate(value: string) { if (dateValid(value)) { setReviewRange(undefined); setDate(value); setStart(weekStart(value)) } }
   function selectWeek(value: string) { setReviewRange(undefined); setStart(value); setDate(value === weekStart(todayAt()) ? todayAt() : value) }
   function leaveDraft() { return !dirty || window.confirm('Discard the unsaved revision draft?') }
   function resetDraft(value = freshDraft()) { setDraft(value); setDirty(false); attempt.current = '' }
@@ -317,7 +317,7 @@ function App() {
           recall={() => go('Quick Revision')} add={() => go('New Problems')} plan={() => go('Weekly Planning')} connect={connectCard} />}
         {page === 'Today’s Revisions' && <>
           <div className="page-heading"><div><h1>Today’s revisions</h1><p>Review overdue work first and plan within your 60-minute budget.</p></div><button className="button primary" onClick={() => go('Quick Revision')}>Start revision <ArrowRight size={16} /></button></div>
-          <DayPanel tracker={tracker} date={date} selectDate={setReviewDate} open={open} add={() => go('New Problems')} />
+          <DayPanel tracker={tracker} date={date} selectDate={setReviewDate} range={reviewRange} selectRange={setReviewRange} open={open} add={() => go('New Problems')} />
         </>}
         {page === 'Quick Revision' && (revision ? <Recall revision={revision} completion={completed} draft={draft} change={change} save={save}
           busy={busy} canSave={canSave} index={queue.findIndex(r => r.id === revision.id)} total={queue.length} back={() => go('Today’s Revisions')} />
@@ -368,3 +368,4 @@ function App() {
 }
 
 createRoot(document.getElementById('root')!).render(<StrictMode><App /></StrictMode>)
+

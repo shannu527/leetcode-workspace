@@ -40,10 +40,10 @@ Google permission lets the app find the tracker in Drive and read and write it i
 
 ## 3. Review a date range in Overview
 
-1. In **Overview → Daily review**, click **Date range**.
-2. Click the first date, hover over dates to preview the highlighted span, then click the last date. On a touch screen, tap both dates. With the keyboard, select the first date, use arrow keys to preview, then press Enter to select the last date. Use the calendar arrows to span months.
-3. The **Date range review** lists each matching record by day with **Completed**, **Pending**, or **Newly solved**. Both endpoints are included. Scheduled revisions, completions on their actual dates, and newly solved registrations can all match the range. A carried revision appears once and shows its current status.
-4. Click a revision to open its details. Use **Change dates** to select a new span or **Clear range** to return to the daily review. The cards at the top still summarize the selected week.
+1. In **Overview → Daily review**, click the existing date field (calendar icon).
+2. Choose **Single day** and select one date, or choose **Date range** inside the calendar and select the first and last dates. Move the pointer or use the arrow keys to preview the span before selecting the last date.
+3. The same **Daily review** card lists each matching record by day with **Completed**, **Pending**, or **Newly solved**. Both endpoints are included. Scheduled revisions, completions on their actual dates, and newly solved registrations can all match the range. A carried revision appears once and shows its current status.
+4. Click a revision to open its details. Reopen the same date field to select a different span, switch to **Single day** and choose a date, or click **Today**. The cards at the top still summarize the selected week.
 
 Selecting the 14th through the 21st includes both dates and can show records from two approved weeks. This is a review tool. The weekly handoff still includes your full history and outstanding work.
 
@@ -122,3 +122,4 @@ Use dates in `YYYY-MM-DD` format. This example is illustrative. For a real impor
 - **Disconnected or offline:** Keep the tab open if it has an unsaved attempt. Reconnect with the same account, sync, and check the entry before retrying a save. The installed app can open its public shell offline. Tracker access and confirmed saves require a connection.
 - **Plan rejected:** Check the Monday start, Sunday mock, duplicate problem numbers, current carry IDs, and each day’s budget. For Week 2 onward, check that any required drill uses the weakest checkpoint’s index and fits the budget.
 - **Requesting changes:** Describe the screen, what you did, what happened, and the behavior you expect. After a feature or rule changes, update this guide along with the app and share the updated guide with the planning chat.
+
