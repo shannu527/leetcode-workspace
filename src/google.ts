@@ -1,5 +1,8 @@
 export const SCOPE = 'https://www.googleapis.com/auth/drive.file'
 export type Session = { token: string; expires: number }
+export function isFreshSession(session?: Session): session is Session {
+  return Boolean(session && typeof session.token === 'string' && session.token && session.expires > Date.now() + 5000)
+}
 type Response = { access_token?: string; expires_in?: number | string; error?: string; scope?: string }
 type Client = { requestAccessToken(options: { prompt: string }): void }
 type Identity = {
@@ -47,7 +50,7 @@ export class ApiError extends Error {
 }
 export function googleRequest(session: Session, invalid: () => void) {
   return async function request<T>(url: string, init: RequestInit = {}): Promise<T> {
-    if (Date.now() >= session.expires - 5000) {
+    if (!isFreshSession(session)) {
       invalid()
       throw new ApiError(401, 'Your Google session expired. Reconnect to continue.')
     }

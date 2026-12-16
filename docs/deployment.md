@@ -7,7 +7,7 @@
 3. Add the `https://www.googleapis.com/auth/drive.file` scope. Create an OAuth client of type **Web application**. Add `https://shannu527.github.io` as an **Authorized JavaScript origin**. Add `http://localhost:5173` for local testing. For an authenticated HTTPS preview, also authorize the preview’s origin. An origin excludes the repository path. The GIS token client uses a popup flow.
 4. Copy only the OAuth **client ID**. Set the Pages repository variable `VITE_GOOGLE_CLIENT_ID` to that ID in **Settings → Secrets and variables → Actions → Variables**. For local development set it in an ignored `.env.local` file and restart Vite.
 
-A client ID is public application configuration. Keep the client secret, tokens and tracker link out of GitHub. Google access tokens exist only in memory and expire; use the app’s Connect Google control to reauthorize. Preserve the OAuth application across devices and rebuilds so Drive discovery continues to find the same resource.
+A client ID is public application configuration. Keep the client secret, tokens and tracker link out of GitHub. Google access tokens exist only in memory and expire. A supported browser can reopen the same tracker after a refresh in the same tab. Use **Connect Google** once the token expires or the browser releases the session. Preserve the OAuth application across devices and rebuilds so Drive discovery continues to find the same resource.
 
 ## GitHub Pages
 

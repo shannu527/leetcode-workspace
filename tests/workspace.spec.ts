@@ -1,9 +1,9 @@
 import { expect, test, type Page } from '@playwright/test'
 import { FakeGoogle, testPlan } from './google-fixture'
 
-async function connect(page: Page, google = new FakeGoogle()) {
+async function connect(page: Page, google = new FakeGoogle(), fixedDate = true) {
   await google.install(page)
-  await page.clock.setFixedTime(new Date('2028-06-12T17:00:00Z'))
+  if (fixedDate) await page.clock.setFixedTime(new Date('2028-06-12T17:00:00Z'))
   await page.goto('./')
   await page.getByRole('button', { name: 'Connect Google' }).click()
   if (!google.created) await page.getByRole('button', { name: 'Create tracker' }).click()
@@ -398,4 +398,54 @@ test('records explicit misses and exports recall notes and saved assessment resu
   expect(handoff.completedRevisions[0].assessment.recallNotes.checkpoints[0]).toBe('Try every pair.')
   expect(handoff.completedRevisions[0].assessment.recallNotes.followups[4]).toBe('Return the original indices.')
   expect(handoff.completedRevisions[0].assessment.notes).toBe('')
+})
+
+test('refresh reopens the private tracker without asking Google again and disconnect clears it', async ({ page, context }) => {
+  const google = await connect(page, new FakeGoogle(), false)
+  await nav(page, 'New Problems')
+  const title = page.getByRole('combobox', { name: 'Problem name' })
+  await title.fill('Coin Change')
+  await title.press('ArrowDown')
+  await title.press('Enter')
+  await page.getByRole('button', { name: 'Register problem' }).click()
+  await expect(page.getByText('Problem registered in your Google Sheet.')).toBeVisible()
+  expect(google.authorizations).toBe(1)
+  expect(await page.evaluate(() => Object.keys(sessionStorage))).toContain('slate-google-session-tab:playwright-mock.apps.googleusercontent.com')
+
+  for (let i = 0; i < 2; i++) {
+    await page.reload()
+    await expect(page.getByText('Google Sheets', { exact: true })).toBeVisible()
+    await nav(page, 'New Problems')
+    await expect(page.getByText(/#322 · Coin Change/)).toBeVisible()
+  }
+  expect(google.authorizations).toBe(1)
+  const stored = await page.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage }))
+  expect(stored).not.toContain('fixture-token')
+  expect(stored).not.toContain('fake-sheet')
+
+  const newTab = await context.newPage()
+  try {
+    await google.install(newTab)
+    await newTab.goto('./')
+    await expect(newTab.getByRole('button', { name: 'Connect Google' })).toBeVisible()
+  } finally {
+    await newTab.close()
+  }
+  await nav(page, 'Settings')
+  await page.getByRole('button', { name: 'Disconnect', exact: true }).click()
+  await page.reload()
+  await expect(page.getByRole('button', { name: 'Connect Google' })).toBeVisible()
+  expect(google.authorizations).toBe(1)
+})
+
+test('an expired authorization on refresh falls back to Connect Google', async ({ page }) => {
+  const google = await connect(page, new FakeGoogle(), false)
+  google.expired = true
+  await page.reload()
+  await expect(page.getByText('Google authorization expired. Reconnect to continue.')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Connect Google' })).toBeEnabled()
+  expect(google.authorizations).toBe(1)
+  await page.reload()
+  await expect(page.getByRole('button', { name: 'Connect Google' })).toBeEnabled()
+  expect(google.authorizations).toBe(1)
 })

@@ -19,6 +19,7 @@ const privateFile = { id: 'fake-sheet', name: 'Mock tracker', shared: false, own
 
 export class FakeGoogle {
   created = false
+  authorizations = 0
   expired = false
   quota = false
   denyPrivacy = false
@@ -26,9 +27,10 @@ export class FakeGoogle {
   appends = 0
   tables: Table[] = [{ properties: { sheetId: 0, title: 'Sheet1' }, rows: [] }]
   async install(page: Page) {
+    await page.exposeFunction('fixtureAuthorized', () => { this.authorizations += 1 })
     await page.route('https://accounts.google.com/gsi/client', route => route.fulfill({
       contentType: 'application/javascript',
-      body: 'window.google = {accounts:{oauth2:{initTokenClient: (o) => ({ requestAccessToken: () => o.callback({ access_token: "fixture-token", expires_in: 3600, scope: ' + JSON.stringify(SCOPE) + ' }) }) }}}',
+      body: 'window.google = {accounts:{oauth2:{initTokenClient: (o) => ({ requestAccessToken: async () => { await window.fixtureAuthorized(); o.callback({ access_token: "fixture-token", expires_in: 3600, scope: ' + JSON.stringify(SCOPE) + ' }); } }) }}}',
     }))
     await page.route(url => ['www.googleapis.com', 'sheets.googleapis.com'].includes(url.hostname), route => this.handle(route))
   }

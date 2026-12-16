@@ -13,7 +13,7 @@ Keep this guide in your ongoing ChatGPT planning conversation. Share the guide o
 3. In **Weekly Planning**, paste the approved Week 1 JSON into **Approved plan JSON** or choose the private JSON file. Click **Review plan**, check the dates and totals, then click **Approve and import**. Check the revision count, total minutes, and Sunday mock against your approved plan.
 4. Return to **Overview**. Use the week dropdown if the dashboard is showing a different week.
 
-Google permission lets the app find the tracker in Drive and read and write it in Sheets. It does not provide Gmail inbox access. Google authorization is held in memory for the current tab, so a reload, new tab, or expired session can require **Connect Google** again. Reconnect with the same account to reopen your existing tracker. A green Google Sheets indicator shows the connection is active.
+Google permission lets the app find the tracker in Drive and read and write it in Sheets. It does not provide Gmail inbox access. After you connect once, refreshing the same tab can reopen your tracker automatically while the token is valid and the browser keeps the session in memory. A new tab, an expired session, a browser that clears the session, or **Settings → Disconnect** can require **Connect Google** again. Use the same account to reopen your existing tracker. A green Google Sheets indicator shows the connection is active.
 
 ## 2. Use the app each day
 

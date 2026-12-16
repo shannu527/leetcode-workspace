@@ -8,6 +8,7 @@ import {
 import { Analytics, Dashboard, DayPanel } from './dashboard'
 import type { DateSpan } from './review-range'
 import { authorize, loadIdentity, type Session } from './google'
+import { canRestoreGoogleSession, forgetGoogleSession, rememberGoogleSession, restoreGoogleSession } from './google-session'
 import {
   activeRevisions, eligible, emptyTracker, type Completion, type Draft, type Registration, type Revision,
   type Tracker, dateValid, todayAt, validateDraft, weekStart,
@@ -42,6 +43,7 @@ function errorText(error: unknown) {
 function App() {
   const [theme, setTheme] = useState<Theme>(themePreference)
   const [session, setSession] = useState<Session>()
+  const [restoring, setRestoring] = useState(() => Boolean(clientId && canRestoreGoogleSession()))
   const [permission, setPermission] = useState(false)
   const [tracker, setTracker] = useState<Tracker>(emptyTracker)
   const [workbook, setWorkbook] = useState('')
@@ -64,7 +66,11 @@ function App() {
   const lock = useRef(false)
   const attempt = useRef('')
   const generation = useRef(0)
-  const repository = useMemo(() => session ? new SheetsRepository(session, () => setSession(undefined)) : undefined, [session])
+  function expireSession(authorization: Session) {
+    forgetGoogleSession(authorization)
+    setSession(current => current === authorization ? undefined : current)
+  }
+  const repository = useMemo(() => session ? new SheetsRepository(session, () => expireSession(session)) : undefined, [session])
   const queue = eligible(tracker, todayAt())
   const revision = activeRevisions(tracker).find(r => r.id === selected) ?? queue[0]
   const completed = revision ? tracker.completions[revision.id] : undefined
@@ -115,7 +121,7 @@ function App() {
   }, [dirty])
   useEffect(() => {
     if (!session) return
-    const expiration = window.setTimeout(() => setSession(undefined), Math.max(0, session.expires - Date.now() - 5000))
+    const expiration = window.setTimeout(() => expireSession(session), Math.max(0, session.expires - Date.now() - 5000))
     return () => window.clearTimeout(expiration)
   }, [session])
   useEffect(() => {
@@ -198,6 +204,25 @@ function App() {
     if (existing || files.length === 1) await openWorkbook(repo, (existing ?? files[0]).id)
     else { setWorkbook(''); setTracker(emptyTracker); setSelected(undefined); setChoices(files); setNeedsCreate(!files.length) }
   }
+  useEffect(() => {
+    if (!clientId || !canRestoreGoogleSession()) return
+    let active = true
+    void (async () => {
+      try {
+        const authorization = await restoreGoogleSession()
+        if (!authorization || !active) return
+        setSession(authorization)
+        if (navigator.onLine) {
+          const repo = new SheetsRepository(authorization, () => expireSession(authorization))
+          await run(() => find(repo))
+        }
+      } finally {
+        if (active) setRestoring(false)
+      }
+    })()
+    return () => { active = false }
+  }, [])
+
   function connect() {
     if (!clientId) return
     void run(async () => {
@@ -208,10 +233,10 @@ function App() {
         return
       }
       const authorization = await authorize(clientId)
-      const repo = new SheetsRepository(authorization, () => setSession(undefined))
+      const repo = new SheetsRepository(authorization, () => expireSession(authorization))
       setPermission(false)
       setSession(authorization)
-      await find(repo)
+      await Promise.all([rememberGoogleSession(authorization), find(repo)])
     })
   }
   function sync() {
@@ -228,6 +253,7 @@ function App() {
   }
   function disconnect() {
     if (!leaveDraft()) return
+    forgetGoogleSession()
     setWorkbook(''); setTracker(emptyTracker); setReviewRange(undefined); setSession(undefined); setChoices([]); setNeedsCreate(false)
     resetDraft(); setSelected(undefined); setPage('Overview'); setMessage(undefined)
   }
@@ -265,7 +291,10 @@ function App() {
     })
   }
   const privateUrl = workbook && session && permission ? sheetUrl(workbook) : undefined
-  const connectCard = !canSave && online && (!workbook || !session || !permission) ? <div className="connect-card panel">
+  const connectCard = restoring && online ? <div className="connect-card panel" role="status">
+    <span className="connect-icon"><FileSpreadsheet size={22} /></span>
+    <div className="connect-copy"><h2>Reconnecting to Google Sheets</h2><p>Opening your private tracker.</p></div>
+  </div> : !canSave && online && (!workbook || !session || !permission) ? <div className="connect-card panel">
     <span className="connect-icon"><FileSpreadsheet size={22} /></span>
     <div className="connect-copy"><h2>{needsCreate && repository ? 'Create your private tracker' : choices.length && repository ? 'Choose your tracker' : workbook ? 'Reconnect to Google Sheets' : 'Connect your private tracker'}</h2>
       <p>{needsCreate && repository ? 'Your revision data will be stored in a new private spreadsheet.' : clientId ? 'Use your Google account to sync revisions across devices.' : 'Configure a Google OAuth client to connect and sync your tracker.'}</p></div>
@@ -277,7 +306,7 @@ function App() {
         await openWorkbook(repository, id)
         report('Private tracker created. Import your approved plan in Weekly Planning.')
       })}>Create tracker <ArrowRight size={16} /></button>
-        : <button className="button primary" disabled={busy} onClick={() => clientId ? connect() : go('Settings')}>{clientId ? 'Connect Google' : 'Connection settings'} <ArrowRight size={16} /></button>}
+        : <button className="button primary" disabled={busy} onClick={() => repository ? sync() : clientId ? connect() : go('Settings')}>{repository ? 'Retry connection' : clientId ? 'Connect Google' : 'Connection settings'} <ArrowRight size={16} /></button>}
   </div> : undefined
 
   return <div className={'app-layout' + (collapsed ? ' sidebar-small' : '')}>
@@ -304,8 +333,8 @@ function App() {
           <span className="crumb-home">Workspace</span><span className="crumb-divider">/</span><strong>{page}</strong>
         </div>
         <div className="top-actions">
-          <span className={'sync-state' + (canSave ? ' connected' : '')}><span />{!online ? 'Offline' : canSave ? 'Google Sheets' : 'Disconnected'}</span>
-          <button className="icon-button" aria-label="Sync Google Sheets" disabled={busy || !online || (!repository && !clientId)} onClick={sync}><RefreshCw size={17} /></button>
+          <span className={'sync-state' + (canSave ? ' connected' : '')}><span />{!online ? 'Offline' : canSave ? 'Google Sheets' : restoring ? 'Reconnecting' : 'Disconnected'}</span>
+          <button className="icon-button" aria-label="Sync Google Sheets" disabled={busy || restoring || !online || (!repository && !clientId)} onClick={sync}><RefreshCw size={17} /></button>
         </div>
       </header>
       <main id="content" className="main-content" tabIndex={-1}>
