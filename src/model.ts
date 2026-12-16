@@ -45,14 +45,31 @@ export function validPartialRecall(value: unknown, checks: boolean[], followups:
   })
 }
 
+export const CODING_RESULTS = { full: 'Fully coded', partial: 'Partially coded', missed: 'Missed' } as const
+export type CodingResult = keyof typeof CODING_RESULTS
+export const isCodingResult = (value: unknown): value is CodingResult =>
+  typeof value === 'string' && Object.hasOwn(CODING_RESULTS, value)
+
 export type Draft = {
   predicted: number | null; checks: boolean[]; followups: boolean[]; minutes: number | null
   actualDate: string; notes: string; peeked: boolean; recallNotes?: RecallNotes; markedMisses?: string[]; partial?: string[]; review?: ReviewDraft
+  codingResult?: CodingResult
 }
 export type Completion = Omit<Draft, 'predicted' | 'minutes' | 'markedMisses' | 'review'> & { predicted: number; minutes: number; id: string; attempt: string }
+export type AssessmentMarks = Pick<Draft, 'checks' | 'followups' | 'partial' | 'codingResult'>
 export type Drill = { date: string; checkpoint: number; completed: boolean }
 export type Week = { start: string; title: string; sheetId: number; revisions: Revision[]; drill?: Drill }
-export type Tracker = { weeks: Week[]; completions: Record<string, Completion>; reviews: Record<string, SavedReview>; registrations: Registration[]; catalog: Problem[] }
+export type SavedProgress = { version: string; draft: Draft }
+export type RevisionTimer = { elapsedMs: number; startedAt: number | null }
+export type SavedTimer = RevisionTimer & { version: string }
+export const timerElapsed = (timer: RevisionTimer, now = Date.now()) =>
+  timer.elapsedMs + (timer.startedAt === null ? 0 : Math.max(0, now - timer.startedAt))
+export const timerMinutes = (timer: RevisionTimer, now = Date.now()) => Math.ceil(timerElapsed(timer, now) / 60000) || null
+export type Tracker = {
+  timers?: Record<string, SavedTimer>; assessmentVersions?: Record<string, string>; assessmentOrder?: Record<string, number>
+  progress?: Record<string, SavedProgress>; weeks: Week[]; completions: Record<string, Completion>
+  reviews: Record<string, SavedReview>; registrations: Registration[]; catalog: Problem[]
+}
 export type Plan = {
   start: string
   revisions: { date: string; number: number; name?: string; difficulty?: Difficulty; mock?: boolean; carryId?: string }[]
@@ -122,6 +139,7 @@ export function validateDraft(draft: Draft, revision: Revision, tracker: Tracker
   if (peekedOn(tracker, revision.number, draft.actualDate)) return 'This problem was already viewed on that date. Revisit it on a later day.'
   if (draft.checks.length !== 8 || draft.followups.length !== 5) return 'The assessment is incomplete.'
   if (draft.partial && !validPartialRecall(draft.partial, draft.checks, draft.followups)) return 'Review the marks for partially right items.'
+  if (draft.codingResult !== undefined && !isCodingResult(draft.codingResult)) return 'Choose a valid coding result.'
   if (draft.recallNotes && !validRecallNotes(draft.recallNotes)) return 'Use up to 1,000 characters per recall note.'
   if (draft.notes.length > 5000) return 'Use up to 5,000 characters in Revision notes.'
   if (!draft.notes.trim() && !hasRecallNotes(draft.recallNotes)) return 'Add a checkpoint note, follow-up note, or general revision note.'

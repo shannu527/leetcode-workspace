@@ -223,23 +223,9 @@ button.revision-row:hover { box-shadow: inset 0 0 0 1px var(--border); }
 .prediction input:checked + span { background: var(--accent-bg); border-color: var(--accent); color: var(--accent-strong); font-weight: 650; }
 .prediction input:focus-visible + span, .theme-picker input:focus-visible + span, .file-control:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
 .check-list { display: grid; gap: 6px; }
-.check-option { display: flex; gap: 8px; align-items: center; min-height: 36px; border: 1px solid var(--border); border-radius: 6px; padding: 6px 9px; font-size: 13px; }
-.check-option label { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; }
-.check-option input { width: 17px; height: 17px; flex-shrink: 0; }
 .assessment-result { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
-.mark-missed, .mark-partial { display: inline-grid; place-items: center; flex: 0 0 32px; height: 32px; border-radius: 5px; color: var(--muted); }
-.mark-missed:hover:not(:disabled), .mark-missed[aria-pressed="true"] {
-  color: var(--missed-text); background: var(--missed);
-}
-.mark-missed[aria-pressed="true"], .mark-partial[aria-pressed="true"] { box-shadow: inset 0 0 0 1px currentColor; }
-.mark-partial:hover:not(:disabled), .mark-partial[aria-pressed="true"], .check-option.partial {
-  color: var(--partial-text); background: var(--partial);
-}
 .partial-icon { flex-shrink: 0; }
-.mark-partial:not(:disabled) { color: var(--partial-text); }
 .form-grid .revision-notes-label { display: block; margin-bottom: 5px; }
-.check-option.correct { color: var(--correct-text); background: var(--correct); }
-.check-option.missed { color: var(--missed-text); background: var(--missed); }
 .form-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 13px; align-items: end; }
 .form-grid label:not(.file-control), .field { display: grid; gap: 5px; font-size: 13px; font-weight: 580; min-width: 0; align-items: start; }
 .form-grid input,.form-grid textarea { font-weight: 450; width: 100%; }
@@ -389,19 +375,43 @@ button.revision-row:hover { box-shadow: inset 0 0 0 1px var(--border); }
 .recall-item .check-option.partial { color: var(--partial-text); }
 .recall-item .check-option.correct { color: var(--correct-text); }
 .recall-item .check-option.missed { color: var(--missed-text); }
-.mark-partial, .mark-missed { border: 1px solid var(--border); background: var(--surface); }
-.point-notes { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 13px; padding: 10px; }
+.point-notes { display: grid; grid-template-columns: minmax(0, 1fr) 122px minmax(0, 1fr); gap: 13px; padding: 10px; align-items: start; }
 .point-note { min-width: 0; }
 .note-label { display: block; margin-bottom: 4px; color: var(--muted); font-size: 12px; font-weight: 650; }
 .point-note-saved {
-  min-height: 61px; border: 1px solid var(--border); border-radius: 8px; padding: 9px 11px; color: var(--ink);
+  height: 61px; min-height: 40px; resize: vertical; overflow: auto; border: 1px solid var(--border); border-radius: 8px; padding: 9px 11px; color: var(--ink);
   white-space: pre-wrap; overflow-wrap: anywhere; background: var(--subtle); font-size: 13px;
 }
+.point-note-saved.expanded { height: 184px; }
 .recall-item textarea { width: 100%; background: var(--background); font-size: 13px; }
 .recall-item textarea:disabled { background: var(--subtle); }
 .recall-copy { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .recall-note-entry { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 5px; align-items: start; }
 .recall-note-entry textarea { scroll-margin-top: 75px; }
+.note-tools { display: grid; gap: 4px; }
+.note-tools .dictation-button { height: 31px; width: 32px; }
+.recall-note-entry textarea { resize: vertical; min-height: 40px; }
+.recall-result { min-width: 0; }
+.result-options { display: grid; gap: 5px; }
+.result-choice {
+  position: relative; display: inline-flex; align-items: center; gap: 6px; min-height: 34px;
+  border: 1px solid var(--border); border-radius: 6px; padding: 4px 9px; cursor: pointer;
+}
+.result-choice input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.result-choice:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+.result-choice:has(input:disabled) { cursor: default; opacity: .64; }
+.result-choice.full[aria-pressed="true"], .result-choice.full:has(input:checked) { background: var(--correct); color: var(--correct-text); border-color: currentColor; }
+.result-choice.partial[aria-pressed="true"] { background: var(--partial); color: var(--partial-text); border-color: currentColor; }
+.result-choice.missed[aria-pressed="true"] { background: var(--missed); color: var(--missed-text); border-color: currentColor; }
+.recall-result.correct { color: var(--correct-text); }
+.recall-result.partial { color: var(--partial-text); }
+.recall-result.missed { color: var(--missed-text); }
+.revision-timer { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.revision-timer > .section-head { margin: 0 auto 0 0; }
+.timer-display { font-size: 19px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.coding-options { display: flex; gap: 8px; flex-wrap: wrap; }
+.transcript-draft { margin-top: 8px; padding: 8px; background: var(--subtle); border-radius: 6px; }
+.transcript-draft textarea { width: 100%; margin-bottom: 4px; resize: vertical; }
 .dictation-button { display: grid; place-items: center; width: 38px; height: 38px; border: 1px solid var(--border); border-radius: 8px; color: var(--muted); }
 .dictation-button:hover:not(:disabled), .dictation-button[aria-pressed="true"] { color: var(--accent-strong); background: var(--accent-bg); }
 .dictation-status, .dictation-message { margin-inline: 4px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
@@ -444,6 +454,7 @@ button.revision-row:hover { box-shadow: inset 0 0 0 1px var(--border); }
 }
 @media (max-width: 680px) {
   .point-notes { grid-template-columns: 1fr; gap: 9px; }
+  .result-options { display: flex; gap: 5px; flex-wrap: wrap; }
   .activity-detail .two-col { grid-template-columns: 1fr; }
   .activity-legend { justify-content: flex-end; }
   .page-heading > .form-actions { justify-content: flex-start; }

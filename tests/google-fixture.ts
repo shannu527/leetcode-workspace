@@ -7,6 +7,7 @@ type Operation = {
   addSheet?: { properties: { sheetId: number; title: string } }
   updateSheetProperties?: { properties: { sheetId: number; title?: string } }
   updateCells?: Update
+  appendCells?: { sheetId: number; rows: { values: Cell[] }[] }
 }
 type Table = { properties: { sheetId: number; title: string }; rows: Row[] }
 export const monday = '2028-06-12'
@@ -78,6 +79,11 @@ export class FakeGoogle {
             tab.rows[index] ??= []
             row.values.forEach((value, j) => { tab.rows[index][start.columnIndex + j] = Object.values(value.userEnteredValue)[0] })
           })
+        }
+        if (op.appendCells) {
+          const { sheetId, rows } = op.appendCells
+          const tab = this.tables.find(table => table.properties.sheetId === sheetId)!
+          tab.rows.push(...rows.map(row => row.values.map(value => Object.values(value.userEnteredValue)[0])))
         }
       }
       return route.fulfill({ json: {} })

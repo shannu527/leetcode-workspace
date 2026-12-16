@@ -2,10 +2,12 @@ import { useEffect, useRef, useState } from 'react'
 
 type SpeechResult = { isFinal: boolean; 0: { transcript: string } }
 type SpeechEvent = { resultIndex: number; results: ArrayLike<SpeechResult> }
+type SpeechPhrase = { phrase: string; boost: number }
 type Recognition = {
   continuous: boolean
   interimResults: boolean
   lang: string
+  phrases?: SpeechPhrase[]
   onstart: (() => void) | null
   onresult: ((event: SpeechEvent) => void) | null
   onerror: ((event: { error: string }) => void) | null
@@ -21,6 +23,7 @@ type Capture = {
   finalized: Set<number>
   stopping: boolean
   stopTimer?: number
+  biased?: boolean
 }
 
 function recognitionConstructor() {
@@ -73,7 +76,7 @@ export function useDictation() {
     try { capture.recognition.stop() } catch { finish(capture, 'Dictation stopped.') }
   }
 
-  function start(field: string, append: (text: string) => void) {
+  function start(field: string, append: (text: string) => void, vocabulary: readonly string[]) {
     if (running.current) return
     const SpeechRecognition = recognitionConstructor()
     if (!SpeechRecognition) return
@@ -84,6 +87,13 @@ export function useDictation() {
     recognition.continuous = true
     recognition.interimResults = true
     recognition.lang = navigator.language || 'en-US'
+    const Phrase = (window as Window & { SpeechRecognitionPhrase?: new (phrase: string, boost: number) => SpeechPhrase }).SpeechRecognitionPhrase
+    if (Phrase && vocabulary.length && 'phrases' in recognition) {
+      try {
+        recognition.phrases = vocabulary.map(word => new Phrase(word, 4))
+        capture.biased = true
+      } catch { /* Some speech engines do not support contextual biasing. */ }
+    }
     running.current = capture
     setMessage(undefined)
     setState({ field, phase: 'starting', interim: '' })
@@ -108,6 +118,17 @@ export function useDictation() {
       setState(current => current ? { ...current, interim: interim.join(' ').trim() } : undefined)
     }
     recognition.onerror = ({ error }) => {
+      if (running.current === capture && error === 'phrases-not-supported' && capture.biased && !capture.stopping) {
+        capture.biased = false
+        recognition.onend = () => {
+          if (running.current !== capture) return
+          if (capture.stopping) { finish(capture, 'Dictation stopped.'); return }
+          clearCapture(capture)
+          running.current = undefined
+          start(field, append, [])
+        }
+        return
+      }
       const reason = error === 'not-allowed' || error === 'service-not-allowed'
         ? 'Microphone access is unavailable. Check browser permissions or use keyboard dictation.'
         : error === 'no-speech' ? 'No speech was detected. Tap the microphone to try again.'

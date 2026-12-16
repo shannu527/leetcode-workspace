@@ -14,7 +14,7 @@ import { canRestoreGoogleSession, forgetGoogleSession, rememberGoogleSession, re
 import { disconnectHostedGoogle, googleStartUrl, hostedGoogle, hostedGoogleSession, readHostedGoogleResult } from './hosted-google'
 import {
   activeRevisions, eligible, emptyTracker, type Completion, type Draft, type Registration, type Revision,
-  type Tracker, dateValid, todayAt, validateDraft, weekStart,
+  type Tracker, dateValid, todayAt, timerElapsed, timerMinutes, validateDraft, weekStart,
 } from './model'
 import { SheetsRepository, sheetUrl, TrackerPrivacyError } from './repository'
 import { parseCatalog } from './catalog'
@@ -61,7 +61,7 @@ function App() {
   const [reviewRange, setReviewRange] = useState<DateSpan>()
   const [start, setStart] = useState(() => weekStart(todayAt()))
   const [selected, setSelected] = useState<string>()
-  const [draft, setDraft] = useState<Draft>(() => freshDraft())
+  const [draftEdit, setDraft] = useState<Draft>()
   const [dirty, setDirty] = useState(false)
   const [message, setMessage] = useState<{ value: string; error: boolean }>()
   const [busy, setBusy] = useState(false)
@@ -69,6 +69,9 @@ function App() {
   const [update, setUpdate] = useState<ServiceWorker>()
   const lock = useRef(false)
   const attempt = useRef('')
+  const progressAttempt = useRef('')
+  const assessmentBase = useRef<string | undefined>(undefined)
+  const progressBase = useRef<string | undefined>(undefined)
   const generation = useRef(0)
   function expireSession(authorization: Session) {
     if (!hostedGoogle) forgetGoogleSession(authorization)
@@ -76,8 +79,12 @@ function App() {
   }
   const repository = useMemo(() => session ? new SheetsRepository(session, () => expireSession(session)) : undefined, [session])
   const queue = eligible(tracker, todayAt())
-  const revision = activeRevisions(tracker).find(r => r.id === selected) ?? queue[0]
+  const pendingProgress = activeRevisions(tracker).find(r => (tracker.progress?.[r.id] || tracker.timers?.[r.id]) && !tracker.completions[r.id])
+  const revision = activeRevisions(tracker).find(r => r.id === selected) ?? pendingProgress ?? queue[0]
   const completed = revision ? tracker.completions[revision.id] : undefined
+  const progress = revision && !completed ? tracker.progress?.[revision.id] : undefined
+  const timer = revision && !completed ? tracker.timers?.[revision.id] : undefined
+  const draft: Draft = draftEdit ?? progress?.draft ?? completed ?? freshDraft()
   const canSave = Boolean(workbook && repository && online && permission)
 
   function report(value: string, error = false) { setMessage({ value, error }) }
@@ -183,7 +190,14 @@ function App() {
   function setReviewDate(value: string) { if (dateValid(value)) { setReviewRange(undefined); setDate(value); setStart(weekStart(value)) } }
   function selectWeek(value: string) { setReviewRange(undefined); setStart(value); setDate(value === weekStart(todayAt()) ? todayAt() : value) }
   function leaveDraft() { return !dirty || window.confirm('Discard the unsaved revision draft?') }
-  function resetDraft(value = freshDraft()) { setDraft(value); setDirty(false); attempt.current = '' }
+  function resetDraft() {
+    setDraft(undefined)
+    setDirty(false)
+    attempt.current = ''
+    progressAttempt.current = ''
+    progressBase.current = undefined
+    assessmentBase.current = undefined
+  }
   function go(destination: Destination) {
     if (destination === page) { setMobileNav(false); return }
     if (busy || !leaveDraft()) return
@@ -203,7 +217,10 @@ function App() {
     window.scrollTo(0, 0)
   }
   function change(value: SetStateAction<Draft>) {
-    setDraft(value)
+    progressBase.current ??= progress?.version ?? ''
+    if (completed && revision) assessmentBase.current ??= tracker.assessmentVersions?.[revision.id] ?? ''
+    progressAttempt.current = ''
+    setDraft(current => typeof value === 'function' ? value(current ?? draft) : value)
     setDirty(true)
     attempt.current ||= crypto.randomUUID()
     if (revision) setSelected(revision.id)
@@ -315,9 +332,34 @@ function App() {
       resetDraft(); setSelected(undefined); setPage('Overview'); setMessage(undefined)
     })
   }
+  function toggleTimer() {
+    if (!revision || completed || !repository || !canSave) return
+    const now = Date.now()
+    const active = timer && timer.startedAt !== null
+    const next = active ? { elapsedMs: timerElapsed(timer, now), startedAt: null }
+      : { elapsedMs: timer?.elapsedMs ?? 0, startedAt: now }
+    void run(async () => {
+      const data = await repository.saveTimer(workbook, revision.id, next, timer?.version ?? '', crypto.randomUUID())
+      setTracker(data)
+      setSelected(revision.id)
+    })
+  }
+  function saveProgress() {
+    if (!revision || completed || !repository || !canSave) return
+    const version = progressAttempt.current ||= crypto.randomUUID()
+    const base = progressBase.current ?? progress?.version ?? ''
+    void run(async () => {
+      const data = await repository.saveProgress(workbook, revision.id, draft, version, base)
+      setTracker(data)
+      setSelected(revision.id)
+      resetDraft()
+      report('Progress saved to your Google Sheet.')
+    })
+  }
   async function save(next: boolean) {
     if (!revision || !repository || !canSave || completed) return false
-    const invalid = validateDraft(draft, revision, tracker)
+    const minutes = draft.minutes ?? (timer ? timerMinutes(timer) : null)
+    const invalid = validateDraft({ ...draft, minutes }, revision, tracker)
     if (invalid) { report(invalid, true); window.scrollTo(0, 0); return false }
     if (draft.actualDate < revision.slot && !eligible(tracker, draft.actualDate).some(r => r.id === revision.id)) {
       report('Pull forward only the next eligible revision when there is time in the daily budget.', true)
@@ -326,13 +368,14 @@ function App() {
     }
     const completion: Completion = {
       id: revision.id, attempt: attempt.current || crypto.randomUUID(),
-      predicted: draft.predicted!, minutes: draft.minutes!, actualDate: draft.actualDate,
+      predicted: draft.predicted!, minutes: minutes!, actualDate: draft.actualDate,
       checks: draft.checks, followups: draft.followups, peeked: draft.peeked,
       notes: draft.notes, recallNotes: draft.recallNotes, partial: draft.partial?.length ? draft.partial : undefined,
+      codingResult: draft.codingResult,
     }
     attempt.current = completion.attempt
     return run(async () => {
-      const data = await repository.save(workbook, completion, revision.slot)
+      const data = await repository.save(workbook, completion, revision.slot, progressBase.current ?? progress?.version ?? '', draft.review?.notes)
       setTracker(data)
       resetDraft()
       const following = eligible(data, todayAt())[0]
@@ -341,14 +384,21 @@ function App() {
       window.scrollTo(0, 0)
     })
   }
+  const marksChanged = completed && (draft.checks.some((mark, index) => mark !== completed.checks[index]) ||
+    draft.followups.some((mark, index) => mark !== completed.followups[index]) ||
+    (draft.partial ?? []).join(',') !== (completed.partial ?? []).join(',') || draft.codingResult !== completed.codingResult)
   function saveReview() {
-    if (!revision || !completed || !repository || !canSave || !draft.review) return
-    const edit = draft.review
+    if (!revision || !completed || !repository || !canSave || (!draft.review && !marksChanged)) return
+    const assessment = marksChanged ? {
+      baseVersion: assessmentBase.current ?? tracker.assessmentVersions?.[revision.id] ?? '',
+      marks: { checks: draft.checks, followups: draft.followups, partial: draft.partial, codingResult: draft.codingResult },
+    } : undefined
+    const version = progressAttempt.current ||= crypto.randomUUID()
     void run(async () => {
-      const data = await repository.saveReview(workbook, revision.id, edit)
+      const data = await repository.saveRevisionEdit(workbook, revision.id, { assessment, review: draft.review }, version)
       setTracker(data)
       resetDraft()
-      report('Review notes saved to your Google Sheet.')
+      report(marksChanged ? 'Revision updates saved to your Google Sheet.' : 'Review notes saved to your Google Sheet.')
     })
   }
   function register(registration: Registration, id: string) {
@@ -417,7 +467,7 @@ function App() {
           <div className="page-heading"><div><h1>Today’s Revisions</h1><p>Review overdue work first and plan within your 60-minute budget.</p></div><button className="button primary" onClick={() => go('Quick Revision')}>Start revision <ArrowRight size={16} /></button></div>
           <DayPanel tracker={tracker} date={date} selectDate={setReviewDate} range={reviewRange} selectRange={setReviewRange} open={open} add={() => go('New Problems')} />
         </>}
-        {page === 'Quick Revision' && (revision ? <Recall key={revision.id} revision={revision} completion={completed} review={tracker.reviews[revision.id]} draft={draft} change={change} save={save} saveReview={saveReview}
+        {page === 'Quick Revision' && (revision ? <Recall key={revision.id} revision={revision} completion={completed} review={tracker.reviews[revision.id]} draft={draft} change={change} save={save} saveProgress={saveProgress} saveReview={saveReview} marksChanged={Boolean(marksChanged)} timer={timer} toggleTimer={toggleTimer}
           busy={busy} canSave={canSave} index={queue.findIndex(r => r.id === revision.id)} total={queue.length} back={() => go('Today’s Revisions')} />
           : <><div className="page-heading"><div><h1>Quick Revision</h1><p>Practice one problem at a time.</p></div></div><Section title="Revision queue"><Empty title="No revision is eligible right now" detail="View your schedule or review an approved plan." action={<button className="button secondary" onClick={() => go('Weekly Planning')}>Weekly planning</button>} /></Section></>)}
         {page === 'New Problems' && <NewProblems tracker={tracker} register={register} busy={busy} canSave={canSave} report={m => report(m, true)} />}

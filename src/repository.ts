@@ -1,8 +1,8 @@
 import { type ApiError, googleRequest, type Session } from './google'
 import { combinedCatalog } from './catalog'
 import {
-  type Completion, type Problem, type Registration, type ReviewDraft, type SavedReview, type Tracker, type Week,
-  dateValid, eligible, isSlow, score, timing, todayAt, tracked, validPartialRecall, validRecallNotes, validateDraft, validatePlan, ZONE,
+  type AssessmentMarks, type Completion, type Draft, type RecallNotes, type RevisionTimer, type SavedTimer, type SavedProgress, type Problem, type Registration, type ReviewDraft, type SavedReview, type Tracker, type Week,
+  dateValid, eligible, isCodingResult, isSlow, score, timing, todayAt, tracked, validPartialRecall, validRecallNotes, validateDraft, validatePlan, ZONE,
 } from './model'
 
 const DRIVE = 'https://www.googleapis.com/drive/v3'
@@ -57,7 +57,7 @@ function checks(sheetId: number, start: number, end: number, rows: number) {
   } }
 }
 const settings = [
-  { title: '_Events', header: ['Revision ID', 'Attempt', ...columns.slice(3, 24), 'Slow', 'Viewed answer', 'Recall notes (JSON)', 'Partially right (JSON)'] },
+  { title: '_Events', header: ['Revision ID', 'Attempt', ...columns.slice(3, 24), 'Slow', 'Viewed answer', 'Recall notes (JSON)', 'Partially right (JSON)', 'Coding result', 'Initial review notes (JSON)'] },
   { title: '_Register', header: ['Solved Date', 'Problem No.', 'Problem Name', 'Difficulty', 'Attempt'] },
   { title: '_Drills', header: ['Week Start', 'Drill Date', 'Checkpoint Index', 'Completed'] },
   { title: '_Catalog', header: ['Problem No.', 'Problem Name', 'Difficulty', 'Official Slug'] },
@@ -92,7 +92,7 @@ export function decodeEvents(rows: Row[]) {
     }
     completions[id] = {
       id, attempt: text(row[1]), predicted, checks, followups, minutes, actualDate: row[19],
-      notes: text(row[20]), peeked: bool(row[24]), recallNotes, partial,
+      notes: text(row[20]), peeked: bool(row[24]), recallNotes, partial, codingResult: isCodingResult(row[27]) ? row[27] : undefined,
     }
   }
   return completions
@@ -100,19 +100,102 @@ export function decodeEvents(rows: Row[]) {
 
 // Review rows have their own ID prefix so revision formulas and older clients skip them.
 const REVIEW_PREFIX = 'review:'
-export function decodeReviews(rows: Row[], completions: Record<string, Completion>) {
+const AMEND_PREFIX = 'amend:'
+const SUMMARY_PREFIX = 'summary:'
+type AssessmentEdit = { baseVersion: string; marks: AssessmentMarks }
+type RevisionEdit = { assessment?: AssessmentEdit; review?: ReviewDraft }
+
+function validMarks(marks: AssessmentMarks) {
+  const flags = (items: unknown, size: number) => Array.isArray(items) && items.length === size && items.every(item => typeof item === 'boolean')
+  return flags(marks.checks, 8) && flags(marks.followups, 5) &&
+    (marks.partial === undefined || validPartialRecall(marks.partial, marks.checks, marks.followups)) &&
+    (marks.codingResult === undefined || isCodingResult(marks.codingResult))
+}
+
+function decodeEdits(rows: Row[], completions: Record<string, Completion>) {
   const reviews: Record<string, SavedReview> = Object.create(null)
+  const assessmentVersions: Record<string, string> = Object.create(null)
+  const assessmentOrder: Record<string, number> = Object.create(null)
+  for (const [index, row] of rows.entries()) {
+    const event = text(row[0])
+    const version = text(row[1])
+    if (event.startsWith(REVIEW_PREFIX)) {
+      const id = event.slice(REVIEW_PREFIX.length)
+      if (!completions[id] || !version || text(row[2]) !== (reviews[id]?.version ?? '')) continue
+      const notes: unknown = JSON.parse(text(row[3]))
+      if (!validRecallNotes(notes)) throw new Error('The tracker contains invalid review notes for a revision.')
+      reviews[id] = { version, notes }
+    } else if (event.startsWith(AMEND_PREFIX)) {
+      const id = event.slice(AMEND_PREFIX.length)
+      if (!completions[id] || !version) continue
+      const { assessment, review } = JSON.parse(text(row[3])) as RevisionEdit
+      if (assessment && (assessmentVersions[id] ?? '') !== assessment.baseVersion ||
+          review && (reviews[id]?.version ?? '') !== review.baseVersion) continue
+      if (assessment) {
+        if (!validMarks(assessment.marks)) throw new Error('The tracker contains invalid updated recall marks.')
+        const { checks, followups, partial, codingResult } = assessment.marks
+        completions[id] = { ...completions[id], checks, followups, partial, codingResult }
+        assessmentVersions[id] = version
+        assessmentOrder[id] = index + 1
+      }
+      if (review) {
+        if (!validRecallNotes(review.notes)) throw new Error('The tracker contains invalid review notes for a revision.')
+        reviews[id] = { version, notes: review.notes }
+      }
+    } else if (row[28] && completions[event]?.attempt === version && !reviews[event]) {
+      const notes: unknown = JSON.parse(text(row[28]))
+      if (!validRecallNotes(notes)) throw new Error('The tracker contains invalid review notes for a revision.')
+      reviews[event] = { version, notes }
+    }
+  }
+  return { reviews, assessmentVersions, assessmentOrder }
+}
+
+function summaryMark(row: number, snapshotColumn: number, originalColumn: number) {
+  const revision = '$AC' + row
+  const key = '"' + SUMMARY_PREFIX + '"&' + revision
+  const latest = 'INDEX(SORT(FILTER(_Events!$B$2:$R,_Events!$A$2:$A=' + key + '),1,FALSE),1,' + snapshotColumn + ')'
+  return '=IF($Z' + row + '<>"","",IFNA(' + latest + ',IFNA(VLOOKUP(' + revision +
+    ',_Events!$A$2:$Y,' + originalColumn + ',FALSE),"")))'
+}
+
+const PROGRESS_PREFIX = 'progress:'
+function decodeProgress(rows: Row[], completions: Record<string, Completion>) {
+  const progress: Record<string, SavedProgress> = Object.create(null)
   for (const row of rows) {
     const event = text(row[0])
-    if (!event.startsWith(REVIEW_PREFIX)) continue
-    const id = event.slice(REVIEW_PREFIX.length)
+    if (!event.startsWith(PROGRESS_PREFIX)) continue
+    const id = event.slice(PROGRESS_PREFIX.length)
     const version = text(row[1])
-    if (!completions[id] || !version || text(row[2]) !== (reviews[id]?.version ?? '')) continue
-    const notes: unknown = JSON.parse(text(row[3]))
-    if (!validRecallNotes(notes)) throw new Error('The tracker contains invalid review notes for a revision.')
-    reviews[id] = { version, notes }
+    if (completions[id] || !version || text(row[2]) !== (progress[id]?.version ?? '')) continue
+    const draft = JSON.parse(text(row[3])) as Draft
+    if (!draft || !dateValid(draft.actualDate) || draft.checks?.length !== 8 || draft.followups?.length !== 5 ||
+        (draft.recallNotes && !validRecallNotes(draft.recallNotes)) || (draft.review && !validRecallNotes(draft.review.notes))) {
+      throw new Error('The tracker contains invalid saved revision progress.')
+    }
+    progress[id] = { version, draft }
   }
-  return reviews
+  return progress
+}
+
+const TIMER_PREFIX = 'timer:'
+function validTimer(timer: RevisionTimer) {
+  return Number.isSafeInteger(timer.elapsedMs) && timer.elapsedMs >= 0 &&
+    (timer.startedAt === null || Number.isSafeInteger(timer.startedAt) && timer.startedAt >= 0)
+}
+function decodeTimers(rows: Row[], completions: Record<string, Completion>) {
+  const timers: Record<string, SavedTimer> = Object.create(null)
+  for (const row of rows) {
+    const event = text(row[0])
+    if (!event.startsWith(TIMER_PREFIX)) continue
+    const id = event.slice(TIMER_PREFIX.length)
+    const version = text(row[1])
+    if (!version || completions[id] || (timers[id]?.version ?? '') !== text(row[2])) continue
+    const timer = JSON.parse(text(row[3])) as RevisionTimer
+    if (!timer || !validTimer(timer)) throw new Error('The tracker contains an invalid revision timer.')
+    timers[id] = { ...timer, version }
+  }
+  return timers
 }
 
 export class SheetsRepository {
@@ -206,7 +289,7 @@ export class SheetsRepository {
     const metadata = await this.metadata(id)
     const tabs = metadata.sheets.map(s => s.properties).filter(t => /^Week \d+$/.test(t.title))
     const [config, events, register, drills, catalog, ...weeks] = await this.ranges(id, [
-      "'_Config'!A1:B1", "'_Events'!A2:AA", "'_Register'!A2:E", "'_Drills'!A2:D", "'_Catalog'!A2:D",
+      "'_Config'!A1:B1", "'_Events'!A2:AC", "'_Register'!A2:E", "'_Drills'!A2:D", "'_Catalog'!A2:D",
       ...tabs.map(tab => quoted(tab.title) + '!A2:AF'),
     ])
     if (text(config.values?.[0]?.[1]) !== VERSION) throw new Error('The workbook schema version is unsupported.')
@@ -224,7 +307,9 @@ export class SheetsRepository {
         number: Number(row[0]), name: text(row[1]), difficulty: row[2] as Problem['difficulty'], slug: text(row[3]),
       })),
       completions,
-      reviews: decodeReviews(eventRows, completions),
+      ...decodeEdits(eventRows, completions),
+      progress: decodeProgress(eventRows, completions),
+      timers: decodeTimers(eventRows, completions),
       registrations: [...registrations.values()],
       weeks: tabs.map((tab, index): Week => {
         const rows = weeks[index]?.values ?? []
@@ -239,7 +324,42 @@ export class SheetsRepository {
       }).sort((a, b) => a.start.localeCompare(b.start)),
     }
   }
-  async save(id: string, completion: Completion, expectedSlot: string) {
+  async saveTimer(id: string, revisionId: string, timer: RevisionTimer, baseVersion: string, version: string) {
+    await this.privateFile(id)
+    const before = await this.load(id)
+    if (before.completions[revisionId] || !before.weeks.some(week => week.revisions.some(revision =>
+      revision.id === revisionId && !revision.carriedTo))) throw new Error('The timer is unavailable for this revision.')
+    if (!validTimer(timer)) throw new Error('The revision timer is invalid.')
+    const previous = before.timers?.[revisionId]
+    if (previous?.version === version) return before
+    if ((previous?.version ?? '') !== baseVersion) throw new Error('The timer changed on another device. Sync before trying again.')
+    let failure: unknown
+    try {
+      await this.append(id, '_Events', 'D', [TIMER_PREFIX + revisionId, version, baseVersion, JSON.stringify(timer)])
+    } catch (error) { failure = error }
+    const after = await this.load(id)
+    if (after.timers?.[revisionId]?.version === version) return after
+    throw failure ?? new Error('Google Sheets did not confirm the timer change. Sync before retrying.')
+  }
+
+  async saveProgress(id: string, revisionId: string, draft: Draft, version: string, baseVersion: string) {
+    await this.privateFile(id)
+    const before = await this.load(id)
+    if (before.completions[revisionId] || !before.weeks.some(week => week.revisions.some(revision =>
+      revision.id === revisionId && !revision.carriedTo))) throw new Error('This revision can no longer be saved as progress.')
+    const previous = before.progress?.[revisionId]
+    if (previous?.version === version) return before
+    if ((previous?.version ?? '') !== baseVersion) throw new Error('Progress changed on another device. Sync and reopen the revision before saving.')
+    let failure: unknown
+    try {
+      await this.append(id, '_Events', 'D', [PROGRESS_PREFIX + revisionId, version, baseVersion, JSON.stringify(draft)])
+    } catch (error) { failure = error }
+    const after = await this.load(id)
+    if (after.progress?.[revisionId]?.version === version) return after
+    throw failure ?? new Error('Google Sheets did not confirm this progress save. Sync before retrying.')
+  }
+
+  async save(id: string, completion: Completion, expectedSlot: string, progressBase: string, initialReview?: RecallNotes) {
     await this.privateFile(id)
     const before = await this.load(id)
     const previous = before.completions[completion.id]
@@ -247,12 +367,16 @@ export class SheetsRepository {
       if (previous.attempt === completion.attempt && JSON.stringify(previous) === JSON.stringify({
         id: completion.id, attempt: completion.attempt, predicted: completion.predicted, checks: completion.checks,
         followups: completion.followups, minutes: completion.minutes, actualDate: completion.actualDate,
-        notes: completion.notes, peeked: completion.peeked, recallNotes: completion.recallNotes, partial: completion.partial,
+        notes: completion.notes, peeked: completion.peeked, recallNotes: completion.recallNotes, partial: completion.partial, codingResult: completion.codingResult,
       })) return before
       throw new Error('This revision was saved elsewhere. Sync to view the confirmed revision.')
     }
     const revision = before.weeks.flatMap(w => w.revisions).find(r => r.id === completion.id && !r.carriedTo)
     if (!revision || revision.slot !== expectedSlot) throw new Error('This revision was rescheduled. Sync before saving.')
+    if ((before.progress?.[completion.id]?.version ?? '') !== progressBase) {
+      throw new Error('Progress changed on another device. Sync and reopen the revision before completing it.')
+    }
+    if (initialReview && !validRecallNotes(initialReview)) throw new Error('Use up to 1,000 characters per review note.')
     const validation = validateDraft(completion, revision, before)
     if (validation) throw new Error(validation)
     if (completion.actualDate < revision.slot && !eligible(before, completion.actualDate).some(r => r.id === revision.id)) {
@@ -260,12 +384,13 @@ export class SheetsRepository {
     }
     let failure: unknown
     try {
-      await this.append(id, '_Events', 'AA', [
+      await this.append(id, '_Events', 'AC', [
         revision.id, completion.attempt, completion.predicted, ...completion.checks, score(completion.checks),
         ...completion.followups, score(completion.followups), completion.minutes, completion.actualDate, completion.notes,
         completion.predicted - score(completion.checks), timing(completion.actualDate, revision.date), isSlow(completion, revision), completion.peeked,
         completion.recallNotes ? JSON.stringify(completion.recallNotes) : '',
         completion.partial?.length ? JSON.stringify(completion.partial) : '',
+        completion.codingResult ?? '', initialReview ? JSON.stringify(initialReview) : '',
       ])
     } catch (error) { failure = error }
     const after = await this.load(id)
@@ -274,27 +399,62 @@ export class SheetsRepository {
     if (winner) throw new Error('Another device saved this revision first. Sync to view the confirmed entry.')
     throw failure ?? new Error('Google has not confirmed the save. Sync before retrying.')
   }
-  async saveReview(id: string, revisionId: string, draft: ReviewDraft) {
+  async saveRevisionEdit(id: string, revisionId: string, edit: RevisionEdit, version: string) {
+    const { assessment, review } = edit
     await this.privateFile(id)
     const before = await this.load(id)
-    if (!before.completions[revisionId]) throw new Error('Save the recall attempt before saving review notes.')
-    if (!validRecallNotes(draft.notes)) throw new Error('Use up to 1,000 characters per review note.')
-    const previous = before.reviews[revisionId]
-    const notes = JSON.stringify(draft.notes)
-    if (previous?.version === draft.attempt && JSON.stringify(previous.notes) === notes) return before
-    if ((previous?.version ?? '') !== draft.baseVersion) {
-      throw new Error('Review notes changed on another device. Sync and check the latest notes before saving.')
+    if (!before.completions[revisionId]) throw new Error('Save the revision before updating its results.')
+    if (assessment && !validMarks(assessment.marks)) throw new Error('Review the current recall and coding results.')
+    if (review && !validRecallNotes(review.notes)) throw new Error('Use up to 1,000 characters per review note.')
+    const confirmed = (tracker: Tracker) =>
+      (!assessment || tracker.assessmentVersions?.[revisionId] === version) &&
+      (!review || tracker.reviews[revisionId]?.version === version)
+    if (confirmed(before)) {
+      if (assessment) await this.refreshWeekSummary(id, revisionId, before)
+      return before
+    }
+    if (assessment && (before.assessmentVersions?.[revisionId] ?? '') !== assessment.baseVersion ||
+        review && (before.reviews[revisionId]?.version ?? '') !== review.baseVersion) {
+      throw new Error('This revision changed on another device. Sync and reopen it before saving.')
     }
     let failure: unknown
     try {
-      await this.append(id, '_Events', 'AA', [REVIEW_PREFIX + revisionId, draft.attempt, draft.baseVersion, notes])
+      await this.append(id, '_Events', 'D', [AMEND_PREFIX + revisionId, version, '', JSON.stringify(edit)])
     } catch (error) { failure = error }
     const after = await this.load(id)
-    if (after.reviews[revisionId]?.version === draft.attempt) return after
-    if ((after.reviews[revisionId]?.version ?? '') !== draft.baseVersion) {
-      throw new Error('Another device saved review notes first. Sync and check the latest notes.')
+    if (confirmed(after)) {
+      if (assessment) await this.refreshWeekSummary(id, revisionId, after)
+      return after
     }
-    throw failure ?? new Error('Google has not confirmed the review notes. Sync before retrying.')
+    throw failure ?? new Error('Google Sheets did not confirm this update. Sync before retrying.')
+  }
+  private async refreshWeekSummary(id: string, revisionId: string, tracker: Tracker) {
+    const week = tracker.weeks.find(item => item.revisions.some(revision => revision.id === revisionId && !revision.carriedTo))
+    const completion = tracker.completions[revisionId]
+    const order = tracker.assessmentOrder?.[revisionId]
+    if (!week || !completion || !order) return
+    const [metadata, [data, summaries]] = await Promise.all([
+      this.metadata(id), this.ranges(id, [quoted(week.title) + '!A2:AF', "'_Events'!A2:B"]),
+    ])
+    const key = SUMMARY_PREFIX + revisionId
+    if (summaries.values?.some(row => row[0] === key && Number(row[1]) >= order)) return
+    const rowIndex = data.values?.findIndex(row => row[28] === revisionId && !row[25]) ?? -1
+    const eventsSheet = metadata.sheets.find(tab => tab.properties.title === '_Events')
+    if (rowIndex < 0 || !eventsSheet) throw new Error('The revision was saved, but its weekly summary row could not be found.')
+    const row = rowIndex + 2
+    const recall = score(completion.checks)
+    // Keep the snapshot version in column B so formulas choose the confirmed edit
+    // even when retries or another device write snapshots out of order.
+    const snapshot = [
+      key, order, ...completion.checks, recall,
+      ...completion.followups, score(completion.followups), completion.predicted - recall,
+    ]
+    await this.batch(id, [
+      { appendCells: { sheetId: eventsSheet.properties.sheetId, rows: [{ values: snapshot.map(cell) }], fields: 'userEnteredValue' } },
+      writeCells(week.sheetId, row - 1, 4, [Array.from({ length: 9 }, (_, i) => summaryMark(row, 2 + i, 4 + i))], true),
+      writeCells(week.sheetId, row - 1, 13, [Array.from({ length: 6 }, (_, i) => summaryMark(row, 11 + i, 13 + i))], true),
+      writeCells(week.sheetId, row - 1, 22, [[summaryMark(row, 17, 22)]], true),
+    ])
   }
   async register(id: string, registration: Registration, attempt: string) {
     await this.privateFile(id)
