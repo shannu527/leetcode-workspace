@@ -322,7 +322,11 @@ test('Daily review uses the original date-field position for single-day selectio
   await expect(calendar.getByRole('button', { name: 'Single day' })).toHaveAttribute('aria-pressed', 'true')
   const fieldBounds = await dateControl.boundingBox()
   const calendarBounds = await calendar.boundingBox()
-  expect(calendarBounds!.y).toBeGreaterThanOrEqual(fieldBounds!.y + fieldBounds!.height)
+  const below = calendarBounds!.y - fieldBounds!.y - fieldBounds!.height
+  const above = fieldBounds!.y - calendarBounds!.y - calendarBounds!.height
+  expect(Math.min(Math.abs(below - 6), Math.abs(above - 6))).toBeLessThan(2)
+  expect(calendarBounds!.y).toBeGreaterThanOrEqual(0)
+  expect(calendarBounds!.y + calendarBounds!.height).toBeLessThanOrEqual(page.viewportSize()!.height + 1)
   expect(Math.abs(calendarBounds!.x + calendarBounds!.width - fieldBounds!.x - fieldBounds!.width)).toBeLessThan(2)
   await calendar.getByRole('button', { name: /June 14th, 2028/ }).click()
   await expect(calendar).not.toBeVisible()

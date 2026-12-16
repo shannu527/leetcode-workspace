@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useLayoutEffect, useId, useRef, useState } from 'react'
 import { CalendarDays, Check } from 'lucide-react'
 import { DayPicker } from 'react-day-picker'
 import 'react-day-picker/style.css'
@@ -37,10 +37,25 @@ export function ReviewDatePicker({ date, range, selectDate, selectRange }: {
   const field = useRef<HTMLDivElement>(null)
   const preview = first ? dateSpan(first, hover ?? first) : range
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open) return
     const calendar = dialog.current
-    if (calendar && !calendar.open) calendar.show()
+    if (!calendar) return
+    if (!calendar.open) calendar.show()
+    function positionCalendar() {
+      const anchor = trigger.current?.getBoundingClientRect()
+      if (!anchor || !calendar) return
+      const height = calendar.getBoundingClientRect().height
+      const below = window.innerHeight - anchor.bottom - 6
+      const above = anchor.top - 6
+      calendar.dataset.placement = below < height && above > below ? 'above' : 'below'
+      const bounds = calendar.getBoundingClientRect()
+      if (bounds.top < 0 || bounds.bottom > window.innerHeight) {
+        calendar.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+      }
+    }
+    positionCalendar()
+    window.addEventListener('resize', positionCalendar)
     const outside = (event: PointerEvent) => {
       if (event.target instanceof Node && !field.current?.contains(event.target)) {
         calendar?.close()
@@ -58,6 +73,7 @@ export function ReviewDatePicker({ date, range, selectDate, selectRange }: {
     document.addEventListener('pointerdown', outside)
     document.addEventListener('keydown', escape)
     return () => {
+      window.removeEventListener('resize', positionCalendar)
       document.removeEventListener('pointerdown', outside)
       document.removeEventListener('keydown', escape)
     }
