@@ -17,3 +17,7 @@ A client ID is public application configuration. Keep the client secret, tokens 
 4. For live write acceptance, use an isolated Google test account and disposable test workbook. Complete a fixture revision from one device, sync on the other, and verify the same event and workbook ID. Use only your real assessments in your real tracker.
 
 The app rejects shared or non-owned trackers on open and before mutation. Leave sharing Restricted and use the same connected Drive account to give ChatGPT access through your account. Organization policies can restrict access to Drive applications and Pages deployment.
+
+## Persistent sign-in after closing the app
+
+A separate hosted build can renew Google Sheets access after a tab or Home Screen app fully closes. See [persistent sign-in setup](persistent-sign-in.md) to configure it with your existing OAuth client and private tracker.

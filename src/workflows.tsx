@@ -1,40 +1,54 @@
 import { useRef, useState } from 'react'
-import type { ChangeEvent, KeyboardEvent } from 'react'
-import { ArrowRight, Check, ChevronLeft, Clipboard, Clock3, Download, ExternalLink, FileUp, Info, ListChecks, Save, Search, Video, X } from 'lucide-react'
+import type { ChangeEvent, KeyboardEvent, SetStateAction } from 'react'
+import { ArrowRight, Check, ChevronLeft, Clipboard, Clock3, Download, ExternalLink, FileUp, Info, ListChecks, Mic, Save, Search, Square, Video, X } from 'lucide-react'
 import { combinedCatalog, searchCatalog } from './catalog'
 import {
-  type Completion, type Draft, type Problem, type Registration, type Revision, type Tracker,
+  type Completion, type Draft, type Problem, type Registration, type Revision, type SavedReview, type Tracker,
   activeRevisions, addDays, aggregate, CHECKPOINTS, dateLabel, dateRange, dateValid, daysOf, emptyRecallNotes, FOLLOW_UPS, hasRecallNotes, isSlow, RECALL_NOTE_LIMIT,
-  mockCandidate, pending, recommendations, score, todayAt, tracked, validatePlan, weakest,
+  mockCandidate, pending, recallPoint, recommendations, score, todayAt, tracked, validatePlan, weakest,
 } from './model'
 import { CompletionStatus, Empty, format, Notice, RevisionRow, Section } from './ui'
+import { useDictation } from './dictation'
 
 export function freshDraft(date = todayAt()): Draft {
   return { predicted: null, checks: Array<boolean>(8).fill(false), followups: Array<boolean>(5).fill(false), minutes: null, notes: '', actualDate: date, peeked: false }
 }
 
 export function Recall({
-  revision, completion, draft, change, save, busy, canSave, index, total, back,
+  revision, completion, review, draft, change, save, saveReview, busy, canSave, index, total, back,
 }: {
-  revision: Revision; completion?: Completion; draft: Draft; change: (draft: Draft) => void
-  save: (next: boolean) => void; busy: boolean; canSave: boolean; index: number; total: number; back: () => void
+  revision: Revision; completion?: Completion; review?: SavedReview; draft: Draft; change: (draft: SetStateAction<Draft>) => void
+  save: (next: boolean) => void; saveReview: () => void; busy: boolean; canSave: boolean; index: number; total: number; back: () => void
 }) {
   const value = completion ?? draft
   const locked = Boolean(completion) || busy
   const notes = value.recallNotes ?? emptyRecallNotes()
   const checkpointLabels = CHECKPOINTS.map((label, i) => 'C' + (i + 1) + '. ' + label)
+  const reviewNotes = draft.review?.notes ?? review?.notes ?? emptyRecallNotes()
+  const [noteTab, setNoteTab] = useState<'recall' | 'review'>('recall')
+  const voice = useDictation()
+  function switchTab(tab: 'recall' | 'review') {
+    if (tab !== noteTab) voice.stop()
+    setNoteTab(tab)
+  }
   const [copyStatus, setCopyStatus] = useState<{ id: string; message: string }>()
   async function copyRecall() {
-    const lines = (labels: readonly string[], values: string[], scores?: boolean[]) =>
+    const lines = (kind: 'checks' | 'followups', labels: readonly string[], values: string[]) =>
       labels.map((label, i) => {
-        const result = scores ? scores[i] ? ' [✓ Correct]' : ' [✗ Missed]' : ''
-        return label + ': ' + (values[i].trim() || '(blank)') + result
+        let result = ''
+        if (completion) {
+          result = completion.partial?.includes(recallPoint(kind, i))
+            ? ' [◐ Partially right]' : completion[kind][i] ? ' [✓ Correct]' : ' [✗ Missed]'
+        }
+        const note = review?.notes[kind === 'checks' ? 'checkpoints' : 'followups'][i]
+        const correction = note?.trim() ? '\nReview note: ' + note.trim() : ''
+        return label + ': ' + (values[i].trim() || '(blank)') + result + correction
       }).join('\n')
     try {
       await navigator.clipboard.writeText([
         '#' + revision.number + ' ' + revision.name,
-        lines(checkpointLabels, notes.checkpoints, completion?.checks),
-        lines(FOLLOW_UPS, notes.followups, completion?.followups),
+        lines('checks', checkpointLabels, notes.checkpoints),
+        lines('followups', FOLLOW_UPS, notes.followups),
         ...(completion?.notes.trim() ? ['Revision notes: ' + completion.notes] : []),
       ].join('\n\n'))
       setCopyStatus({ id: revision.id, message: completion ? 'Assessment report copied.' : 'Recall notes copied.' })
@@ -42,51 +56,137 @@ export function Recall({
       setCopyStatus({ id: revision.id, message: 'Clipboard unavailable. You can select and copy your notes.' })
     }
   }
-  const assessment = (kind: 'checks' | 'followups', labels: readonly string[]) => labels.map((label, i) => {
-    const field = value[kind][i]
-    const missKey = kind + '-' + i
-    const misses = draft.markedMisses ?? []
-    const missed = completion ? !field : misses.includes(missKey)
-    const state = missed ? ' missed' : completion ? ' correct' : ''
-    const noteKind = kind === 'checks' ? 'checkpoints' : 'followups'
-    const note = notes[noteKind][i]
-    function mark(checked: boolean, markMissed: boolean) {
-      const otherMisses = misses.filter(item => item !== missKey)
-      change({
-        ...draft,
-        [kind]: draft[kind].map((item, index) => index === i ? checked : item),
-        markedMisses: markMissed ? [...otherMisses, missKey] : otherMisses,
-      })
+  function noteEditor(field: string, label: string, note: string, disabled: boolean, update: (transform: (value: string) => string) => void) {
+    const microphone = voice.state?.field === field ? voice.state : undefined
+    const dictate = () => {
+      if (microphone) { voice.stop(); return }
+      voice.start(field, transcript => update(previous => {
+        const separator = previous && !/\s$/.test(previous) ? ' ' : ''
+        return (previous + separator + transcript).slice(0, RECALL_NOTE_LIMIT)
+      }))
     }
-    return <div key={label} className="recall-item">
-      <div className={'check-option' + state}>
-        <label>
-          <input type="checkbox" checked={field} disabled={locked || value.predicted === null}
-            onChange={event => mark(event.target.checked, false)} />
-          <span>{label}</span>
-        </label>
-        {completion ? <small className="assessment-result">
-          {field ? <Check size={15} aria-hidden="true" /> : <X size={15} aria-hidden="true" />}
-          {field ? 'Correct' : 'Missed'}
-        </small> : <button type="button" className="mark-missed" aria-label={'Mark ' + label + ' missed'}
-          title="Mark missed" aria-pressed={missed} disabled={locked || value.predicted === null}
-          onClick={() => mark(false, !missed)}>
-          <X size={17} aria-hidden="true" />
+    return <>
+      <div className="recall-note-entry">
+        <textarea rows={2} aria-label={label} placeholder={field.startsWith('review') ? 'What did you miss or learn?' : 'What did you recall?'}
+          maxLength={RECALL_NOTE_LIMIT} disabled={disabled} value={note}
+          onChange={event => { const text = event.target.value; update(() => text) }} />
+        {voice.available && <button type="button" className="dictation-button"
+          aria-label={(microphone ? 'Stop dictation for ' : 'Dictate ') + label}
+          aria-pressed={Boolean(microphone)} title={microphone ? 'Stop dictation' : 'Dictate note'}
+          disabled={disabled || Boolean(voice.state && !microphone) || microphone?.phase === 'stopping' || note.length >= RECALL_NOTE_LIMIT && !microphone}
+          onClick={dictate}>
+          {microphone ? <Square size={15} aria-hidden="true" /> : <Mic size={17} aria-hidden="true" />}
         </button>}
       </div>
+      {microphone && <div className="dictation-status">
+        <span role="status">{microphone.phase === 'listening' ? 'Listening…' : microphone.phase === 'starting' ? 'Starting microphone…' : 'Finishing…'}</span>
+        {microphone.interim && <p>{microphone.interim}</p>}
+      </div>}
+      {voice.message?.field === field && <p className="dictation-message" role="status">{voice.message.text}</p>}
+    </>
+  }
+
+  function assessmentResult(correct: boolean, partial: boolean) {
+    return <small className="assessment-result">
+      {partial ? <span className="half-mark" aria-hidden="true">◐</span>
+        : correct ? <Check size={15} aria-hidden="true" /> : <X size={15} aria-hidden="true" />}
+      <span>{partial ? 'Partially right' : correct ? 'Correct' : 'Missed'}</span>
+    </small>
+  }
+
+  const assessment = (kind: 'checks' | 'followups', labels: readonly string[]) => labels.map((label, i) => {
+    const point = recallPoint(kind, i)
+    const partial = value.partial?.includes(point) ?? false
+    const correct = value[kind][i] && !partial
+    const missed = completion ? !value[kind][i] : (draft.markedMisses?.includes(point) ?? false)
+    const state = partial ? ' partial' : missed ? ' missed' : completion ? ' correct' : ''
+    const noteKind = kind === 'checks' ? 'checkpoints' : 'followups'
+    const note = notes[noteKind][i]
+    const disabled = locked || value.predicted === null
+
+    function mark(next: 'correct' | 'partial' | 'missed' | 'unmarked') {
+      change(current => {
+        const otherMisses = (current.markedMisses ?? []).filter(item => item !== point)
+        const otherPartial = (current.partial ?? []).filter(item => item !== point)
+        return {
+          ...current,
+          [kind]: current[kind].map((item, index) => index === i ? next === 'correct' || next === 'partial' : item),
+          markedMisses: next === 'missed' ? [...otherMisses, point] : otherMisses,
+          partial: next === 'partial' ? [...otherPartial, point] : otherPartial,
+        }
+      })
+    }
+    function updateNote(update: (previous: string) => string) {
+      change(current => {
+        const previous = current.recallNotes ?? emptyRecallNotes()
+        const updated = previous[noteKind].map((item, index) => index === i ? update(item) : item)
+        return { ...current, recallNotes: { ...previous, [noteKind]: updated } }
+      })
+    }
+    return <div key={point} className="recall-item">
+      <div className={'check-option' + state}>
+        <label>
+          <input type="checkbox" checked={correct} disabled={disabled}
+            onChange={event => mark(event.target.checked ? 'correct' : 'unmarked')} />
+          <span>{label}</span>
+        </label>
+        {completion ? assessmentResult(correct, partial) : <>
+          <button type="button" className="mark-partial" aria-label={'Mark ' + label + ' partially right'}
+            title="Partially right" aria-pressed={partial} disabled={disabled}
+            onClick={() => mark(partial ? 'unmarked' : 'partial')}>
+            <span className="half-mark" aria-hidden="true">◐</span>
+          </button>
+          <button type="button" className="mark-missed" aria-label={'Mark ' + label + ' missed'}
+            title="Mark missed" aria-pressed={missed} disabled={disabled}
+            onClick={() => mark(missed ? 'unmarked' : 'missed')}>
+            <X size={17} aria-hidden="true" />
+          </button>
+        </>}
+      </div>
       {completion ? note && <p className="point-note-saved">{note}</p>
-        : <textarea rows={2} aria-label={label + ' recall note'} placeholder="What did you recall?"
-          maxLength={RECALL_NOTE_LIMIT} disabled={busy || value.predicted === null} value={note}
-          onChange={event => {
-            const next = event.target.value
-            change({ ...draft, recallNotes: { ...notes, [noteKind]: notes[noteKind].map((item, index) => index === i ? next : item) } })
-          }} />}
+        : noteEditor('recall-' + point, label + ' recall note', note, disabled, updateNote)}
     </div>
   })
+
+  function reviewItems(kind: 'checks' | 'followups', labels: readonly string[]) {
+    const noteKind = kind === 'checks' ? 'checkpoints' : 'followups'
+    return labels.map((label, index) => {
+      const point = recallPoint(kind, index)
+      const partial = completion?.partial?.includes(point) ?? false
+      const correct = completion?.[kind][index] ?? false
+      const recalled = notes[noteKind][index]
+      function updateReview(update: (previous: string) => string) {
+        const attempt = crypto.randomUUID()
+        change(current => {
+          const previous = current.review?.notes ?? review?.notes ?? emptyRecallNotes()
+          return {
+            ...current,
+            review: {
+              baseVersion: current.review?.baseVersion ?? review?.version ?? '',
+              attempt: current.review?.attempt ?? attempt,
+              notes: { ...previous, [noteKind]: previous[noteKind].map((item, i) => i === index ? update(item) : item) },
+            },
+          }
+        })
+      }
+      return <div key={point} className="recall-item">
+        <div className={'check-option review-point ' + (partial ? 'partial' : correct ? 'correct' : 'missed')}>
+          <span>{label}</span>{assessmentResult(correct && !partial, partial)}
+        </div>
+        {recalled && <details className="original-note"><summary>Original recall</summary><p className="point-note-saved">{recalled}</p></details>}
+        {noteEditor('review-' + point, label + ' review note', reviewNotes[noteKind][index], busy, updateReview)}
+      </div>
+    })
+  }
   return <>
     <button className="back-link" onClick={back}><ChevronLeft size={17} /> Today’s revisions</button>
     <div className="page-heading recall-heading"><div><h1>Quick revision</h1><p>{total > 0 && index >= 0 ? 'Revision ' + (index + 1) + ' of ' + total : 'Active recall and follow-up assessment'}</p></div></div>
-    <form onSubmit={event => { event.preventDefault(); save(false) }} className="recall-form">
+    <form onSubmit={event => {
+      event.preventDefault()
+      if (voice.state) return
+      if (noteTab === 'review') saveReview()
+      else save(false)
+    }} className="recall-form">
       <div className={'panel problem-heading ' + (revision.type === 'Mock' ? 'mock-card' : '')}>
         <span className="week-icon">{revision.type === 'Mock' ? <Video size={21} /> : <ListChecks size={21} />}</span>
         <div><div className="problem-no">#{revision.number}{revision.type === 'Mock' ? ' · Sunday mock' : ''}</div><h2>{revision.name}</h2>
@@ -94,18 +194,78 @@ export function Recall({
           {revision.slot !== revision.date && <p>Carried to {dateLabel(revision.slot)}</p>}</div>
         <CompletionStatus revision={revision} completion={completion} />
       </div>
-      <Section title="Predicted recall" detail="Before starting, how many checkpoints do you expect to recall?">
-        <fieldset className="prediction" disabled={locked} aria-label="Predicted recall score">
-          {Array.from({ length: 9 }, (_, i) => <label key={i}><input type="radio" name="predicted" value={i} checked={value.predicted === i} onChange={() => change({ ...draft, predicted: i })} /><span>{i}</span></label>)}
-        </fieldset>
-      </Section>
-      <div className="two-col recall-assessment">
-        <Section title="Recall checkpoints" detail="Write what you recall first. After checking, tick correct items and use × for misses." action={<span className="pill">{score(value.checks)} / 8</span>}>
-          <div className="check-list">{assessment('checks', checkpointLabels)}</div>
-        </Section>
-        <Section title="Permanent follow-ups" detail="Use your five saved questions. Capture each answer from memory before checking." action={<span className="pill">{score(value.followups)} / 5</span>}>
-          <div className="check-list">{assessment('followups', FOLLOW_UPS)}</div>
-        </Section>
+      <div className="note-tabs" role="tablist" aria-label="Note views" onKeyDown={event => {
+        if (!['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(event.key)) return
+        event.preventDefault()
+        const target = event.key === 'Home' ? 'recall' : event.key === 'End' ? 'review' : noteTab === 'recall' ? 'review' : 'recall'
+        switchTab(target)
+        event.currentTarget.querySelector<HTMLButtonElement>('#' + target + '-tab')?.focus()
+      }}>
+        {(['recall', 'review'] as const).map(tab => <button key={tab} id={tab + '-tab'} type="button" role="tab"
+          aria-selected={noteTab === tab} aria-controls={tab + '-notes-panel'} tabIndex={noteTab === tab ? 0 : -1}
+          onClick={() => switchTab(tab)}>{tab === 'recall' ? 'Recall notes' : 'Review notes'}</button>)}
+      </div>
+      <div id="recall-notes-panel" role="tabpanel" aria-labelledby="recall-tab" hidden={noteTab !== 'recall'} className="recall-form">
+        {noteTab === 'recall' && <>
+          <Section title="Predicted recall" detail="Before starting, how many checkpoints do you expect to recall?">
+            <fieldset className="prediction" disabled={locked} aria-label="Predicted recall score">
+              {Array.from({ length: 9 }, (_, i) => <label key={i}><input type="radio" name="predicted" value={i} checked={value.predicted === i} onChange={() => change({ ...draft, predicted: i })} /><span>{i}</span></label>)}
+            </fieldset>
+          </Section>
+          <div className="two-col recall-assessment">
+            <Section title="Recall checkpoints" detail="Write what you recall first. After checking, use ✓ for right, ◐ for partially right, or × for missed. Both ✓ and ◐ count as right." action={<span className="pill">{score(value.checks)} / 8</span>}>
+              <div className="check-list">{assessment('checks', checkpointLabels)}</div>
+            </Section>
+            <Section title="Permanent follow-ups" detail="Use your five saved questions. Capture each answer from memory before checking." action={<span className="pill">{score(value.followups)} / 5</span>}>
+              <div className="check-list">{assessment('followups', FOLLOW_UPS)}</div>
+            </Section>
+          </div>
+          <Section title="Revision details">
+            <div className="form-grid">
+              <label>Minutes taken<input required type="number" min="1" max="1440" value={value.minutes ?? ''} disabled={locked}
+                onChange={event => change({ ...draft, minutes: event.target.value ? event.target.valueAsNumber : null })} /></label>
+              <label>Actual revision date<input required type="date" max={todayAt()} value={value.actualDate} disabled={locked}
+                onChange={event => change({ ...draft, actualDate: event.target.value })} /></label>
+              <label className="wide">Revision notes<textarea maxLength={5000} rows={4} disabled={locked} value={value.notes}
+                placeholder="Any additional observations, corrections, or next steps." onChange={event => change({ ...draft, notes: event.target.value })} /></label>
+            </div>
+            {completion ? <div className="completion-details">
+              <span>Prediction gap <strong>{completion.predicted - score(completion.checks)}</strong></span>
+              <span>{isSlow(completion, revision) ? 'Time limit exceeded' : 'Within time limit'}</span>
+              {completion.peeked && <span>Answer viewed</span>}
+            </div> : <div className="recall-note">
+              <Info size={16} /><span>{draft.peeked ? 'Answer viewed. Revisit this problem on another day.' : 'If you viewed the answer externally, record it here before saving.'}</span>
+              <button type="button" className="button secondary compact" aria-pressed={draft.peeked} disabled={busy}
+                onClick={() => change({ ...draft, peeked: !draft.peeked })}>{draft.peeked ? 'Undo viewed status' : 'Record answer viewed'}</button>
+            </div>}
+          </Section>
+          {!completion && <div className="form-actions">
+            <button type="submit" className="button secondary" disabled={busy || !canSave || Boolean(voice.state)}><Save size={16} /> Save revision</button>
+            <button type="submit" className="button primary" disabled={busy || !canSave || Boolean(voice.state)} onClick={event => {
+              event.preventDefault()
+              if (event.currentTarget.form?.reportValidity()) save(true)
+            }}>Save &amp; next pending <ArrowRight size={16} /></button>
+          </div>}
+        </>}
+      </div>
+      <div id="review-notes-panel" role="tabpanel" aria-labelledby="review-tab" hidden={noteTab !== 'review'} className="recall-form">
+        {noteTab === 'review' && (completion ? <>
+          <div className="two-col">
+            <Section title="Review checkpoints" detail="Record a correction or a point you missed when checking the answer.">
+              <div className="check-list">{reviewItems('checks', checkpointLabels)}</div>
+            </Section>
+            <Section title="Review follow-ups" detail="Note anything you would add to your original answer.">
+              <div className="check-list">{reviewItems('followups', FOLLOW_UPS)}</div>
+            </Section>
+          </div>
+          <div className="form-actions">
+            <button type="submit" className="button primary" disabled={busy || !canSave || !draft.review || Boolean(voice.state)}>
+              <Save size={16} /> Save review notes
+            </button>
+          </div>
+        </> : <Section title="Review after saving">
+          <p>Save this revision first, then add your corrections here while checking the answer.</p>
+        </Section>)}
       </div>
       {(completion || hasRecallNotes(value.recallNotes)) && <div className="recall-copy">
         <button type="button" className="button secondary compact" onClick={() => void copyRecall()}>
@@ -113,32 +273,9 @@ export function Recall({
         </button>
         {copyStatus?.id === revision.id && <span className="helper" role="status">{copyStatus.message}</span>}
       </div>}
-      <Section title="Revision details">
-        <div className="form-grid">
-          <label>Minutes taken<input required type="number" min="1" max="1440" value={value.minutes ?? ''} disabled={locked}
-            onChange={event => change({ ...draft, minutes: event.target.value ? event.target.valueAsNumber : null })} /></label>
-          <label>Actual revision date<input required type="date" max={todayAt()} value={value.actualDate} disabled={locked}
-            onChange={event => change({ ...draft, actualDate: event.target.value })} /></label>
-          <label className="wide">Revision notes<textarea maxLength={5000} rows={4} disabled={locked} value={value.notes}
-            placeholder="Any additional observations, corrections, or next steps." onChange={event => change({ ...draft, notes: event.target.value })} /></label>
-        </div>
-        {completion ? <div className="completion-details">
-          <span>Prediction gap <strong>{completion.predicted - score(completion.checks)}</strong></span>
-          <span>{isSlow(completion, revision) ? 'Time limit exceeded' : 'Within time limit'}</span>
-          {completion.peeked && <span>Answer viewed</span>}
-        </div> : <div className="recall-note">
-          <Info size={16} /><span>{draft.peeked ? 'Answer viewed. Revisit this problem on another day.' : 'If you viewed the answer externally, record it here before saving.'}</span>
-          <button type="button" className="button secondary compact" aria-pressed={draft.peeked} disabled={busy}
-            onClick={() => change({ ...draft, peeked: !draft.peeked })}>{draft.peeked ? 'Undo viewed status' : 'Record answer viewed'}</button>
-        </div>}
-      </Section>
-      {!completion && <div className="form-actions">
-        <button type="submit" className="button secondary" disabled={busy || !canSave}><Save size={16} /> Save revision</button>
-        <button type="submit" className="button primary" disabled={busy || !canSave} onClick={event => {
-          event.preventDefault()
-          if (event.currentTarget.form?.reportValidity()) save(true)
-        }}>Save &amp; next pending <ArrowRight size={16} /></button>
-      </div>}
+      {!voice.available && (!completion || noteTab === 'review') && <p className="helper">
+        If your keyboard has a microphone, you can use it in any note field.
+      </p>}
     </form>
   </>
 }
@@ -241,7 +378,9 @@ export function Planning({ tracker, busy, canSave, savePlan, openSheet, drill, r
   const completedRevisions = activeRevisions(tracker).filter(r => tracker.completions[r.id])
   const handoff = {
     timezone: 'America/Los_Angeles', dailyBudget: 60, weeklyBudget: 420, nextWeekStart: next,
-    historicalWeeks: tracker.weeks, completedRevisions: completedRevisions.map(r => ({ ...r, assessment: tracker.completions[r.id] })),
+    historicalWeeks: tracker.weeks, completedRevisions: completedRevisions.map(r => ({
+      ...r, assessment: tracker.completions[r.id], reviewNotes: tracker.reviews[r.id]?.notes,
+    })),
     outstandingRevisions: due, newProblems: tracker.registrations, retentionRecommendations: candidates,
     firstRevisionCandidates: candidates.filter(p => p.reason === 'First revision'),
     earlyRetryCandidates: candidates.filter(p => p.streak === 0 && p.reason !== 'First revision'),

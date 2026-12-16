@@ -1,4 +1,4 @@
-import { StrictMode, useEffect, useMemo, useRef, useState } from 'react'
+import { StrictMode, useEffect, useMemo, useRef, useState, type SetStateAction } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   Activity, ArrowRight, CalendarDays, CalendarRange, ChevronDown, Cloud, Code2, ExternalLink, FileSpreadsheet,
@@ -7,8 +7,9 @@ import {
 } from 'lucide-react'
 import { Analytics, Dashboard, DayPanel } from './dashboard'
 import type { DateSpan } from './review-range'
-import { authorize, loadIdentity, type Session } from './google'
+import { authorize, isFreshSession, loadIdentity, type Session } from './google'
 import { canRestoreGoogleSession, forgetGoogleSession, rememberGoogleSession, restoreGoogleSession } from './google-session'
+import { disconnectHostedGoogle, googleStartUrl, hostedGoogle, hostedGoogleSession, readHostedGoogleResult } from './hosted-google'
 import {
   activeRevisions, eligible, emptyTracker, type Completion, type Draft, type Registration, type Revision,
   type Tracker, dateValid, todayAt, validateDraft, weekStart,
@@ -22,6 +23,7 @@ import './styles.css'
 
 type Theme = 'day' | 'night' | 'system'
 const clientId = import.meta.env.VITE_GOOGLE_CLIENT_ID ?? ''
+const googleConfigured = hostedGoogle || Boolean(clientId)
 const navigation = [
   { label: 'Overview', icon: LayoutGrid },
   { label: 'Today’s Revisions', icon: CalendarDays },
@@ -43,7 +45,7 @@ function errorText(error: unknown) {
 function App() {
   const [theme, setTheme] = useState<Theme>(themePreference)
   const [session, setSession] = useState<Session>()
-  const [restoring, setRestoring] = useState(() => Boolean(clientId && canRestoreGoogleSession()))
+  const [restoring, setRestoring] = useState(() => hostedGoogle ? navigator.onLine : Boolean(clientId && canRestoreGoogleSession()))
   const [permission, setPermission] = useState(false)
   const [tracker, setTracker] = useState<Tracker>(emptyTracker)
   const [workbook, setWorkbook] = useState('')
@@ -67,7 +69,7 @@ function App() {
   const attempt = useRef('')
   const generation = useRef(0)
   function expireSession(authorization: Session) {
-    forgetGoogleSession(authorization)
+    if (!hostedGoogle) forgetGoogleSession(authorization)
     setSession(current => current === authorization ? undefined : current)
   }
   const repository = useMemo(() => session ? new SheetsRepository(session, () => expireSession(session)) : undefined, [session])
@@ -104,7 +106,7 @@ function App() {
     return () => media.removeEventListener('change', apply)
   }, [theme])
   useEffect(() => {
-    if (!clientId) return
+    if (hostedGoogle || !clientId) return
     loadIdentity().then(() => setIdentityReady(true)).catch(() => setIdentityReady(false))
   }, [])
   useEffect(() => {
@@ -121,9 +123,29 @@ function App() {
   }, [dirty])
   useEffect(() => {
     if (!session) return
-    const expiration = window.setTimeout(() => expireSession(session), Math.max(0, session.expires - Date.now() - 5000))
-    return () => window.clearTimeout(expiration)
-  }, [session])
+    const authorization = session
+    if (!hostedGoogle || !online) {
+      const expiration = window.setTimeout(() => expireSession(authorization), Math.max(0, authorization.expires - Date.now() - 5000))
+      return () => window.clearTimeout(expiration)
+    }
+    let active = true
+    async function renew() {
+      try {
+        const updated = await hostedGoogleSession(true)
+        if (active) setSession(current => current === authorization ? updated : current)
+      } catch (error) {
+        if (!active) return
+        if (isFreshSession(authorization)) {
+          timer = window.setTimeout(renew, Math.min(15000, authorization.expires - Date.now() - 5000))
+        } else {
+          expireSession(authorization)
+          report(errorText(error), true)
+        }
+      }
+    }
+    let timer = window.setTimeout(renew, Math.max(0, authorization.expires - Date.now() - 60000))
+    return () => { active = false; window.clearTimeout(timer) }
+  }, [session, online])
   useEffect(() => {
     if (!import.meta.env.PROD || !('serviceWorker' in navigator)) return
     let mounted = true
@@ -178,7 +200,7 @@ function App() {
     setMessage(undefined)
     window.scrollTo(0, 0)
   }
-  function change(value: Draft) {
+  function change(value: SetStateAction<Draft>) {
     setDraft(value)
     setDirty(true)
     attempt.current ||= crypto.randomUUID()
@@ -204,8 +226,34 @@ function App() {
     if (existing || files.length === 1) await openWorkbook(repo, (existing ?? files[0]).id)
     else { setWorkbook(''); setTracker(emptyTracker); setSelected(undefined); setChoices(files); setNeedsCreate(!files.length) }
   }
+  async function openGoogleSession(authorization: Session) {
+    setPermission(false)
+    setSession(authorization)
+    const repo = new SheetsRepository(authorization, () => expireSession(authorization))
+    await find(repo)
+  }
   useEffect(() => {
-    if (!clientId || !canRestoreGoogleSession()) return
+    if (!hostedGoogle || !online || session) return
+    let active = true
+    setRestoring(true)
+    void Promise.resolve().then(async () => {
+      if (!active) return
+      const callbackError = readHostedGoogleResult()
+      try {
+        const authorization = await hostedGoogleSession()
+        if (!active) return
+        if (authorization) await run(() => openGoogleSession(authorization))
+        else if (callbackError) report(callbackError, true)
+      } catch (error) {
+        if (active) report(errorText(error), true)
+      } finally {
+        if (active) setRestoring(false)
+      }
+    })
+    return () => { active = false }
+  }, [online])
+  useEffect(() => {
+    if (hostedGoogle || !clientId || !canRestoreGoogleSession()) return
     let active = true
     void (async () => {
       try {
@@ -224,6 +272,14 @@ function App() {
   }, [])
 
   function connect() {
+    if (hostedGoogle) {
+      void run(async () => {
+        const authorization = await hostedGoogleSession(true)
+        if (authorization) await openGoogleSession(authorization)
+        else if (leaveDraft()) location.assign(googleStartUrl)
+      })
+      return
+    }
     if (!clientId) return
     void run(async () => {
       if (!identityReady) {
@@ -233,10 +289,7 @@ function App() {
         return
       }
       const authorization = await authorize(clientId)
-      const repo = new SheetsRepository(authorization, () => expireSession(authorization))
-      setPermission(false)
-      setSession(authorization)
-      await Promise.all([rememberGoogleSession(authorization), find(repo)])
+      await Promise.all([rememberGoogleSession(authorization), openGoogleSession(authorization)])
     })
   }
   function sync() {
@@ -253,9 +306,12 @@ function App() {
   }
   function disconnect() {
     if (!leaveDraft()) return
-    forgetGoogleSession()
-    setWorkbook(''); setTracker(emptyTracker); setReviewRange(undefined); setSession(undefined); setChoices([]); setNeedsCreate(false)
-    resetDraft(); setSelected(undefined); setPage('Overview'); setMessage(undefined)
+    void run(async () => {
+      if (hostedGoogle) await disconnectHostedGoogle()
+      else forgetGoogleSession()
+      setWorkbook(''); setTracker(emptyTracker); setReviewRange(undefined); setSession(undefined); setChoices([]); setNeedsCreate(false)
+      resetDraft(); setSelected(undefined); setPage('Overview'); setMessage(undefined)
+    })
   }
   function save(next: boolean) {
     if (!revision || !repository || !canSave || completed) return
@@ -270,7 +326,7 @@ function App() {
       id: revision.id, attempt: attempt.current || crypto.randomUUID(),
       predicted: draft.predicted!, minutes: draft.minutes!, actualDate: draft.actualDate,
       checks: draft.checks, followups: draft.followups, peeked: draft.peeked,
-      notes: draft.notes, recallNotes: draft.recallNotes,
+      notes: draft.notes, recallNotes: draft.recallNotes, partial: draft.partial?.length ? draft.partial : undefined,
     }
     attempt.current = completion.attempt
     void run(async () => {
@@ -281,6 +337,16 @@ function App() {
       setSelected(next && following ? following.id : revision.id)
       report(next && !following ? 'Revision saved. No pending revision is eligible for today.' : 'Revision saved to your Google Sheet.')
       window.scrollTo(0, 0)
+    })
+  }
+  function saveReview() {
+    if (!revision || !completed || !repository || !canSave || !draft.review) return
+    const edit = draft.review
+    void run(async () => {
+      const data = await repository.saveReview(workbook, revision.id, edit)
+      setTracker(data)
+      resetDraft()
+      report('Review notes saved to your Google Sheet.')
     })
   }
   function register(registration: Registration, id: string) {
@@ -297,7 +363,7 @@ function App() {
   </div> : !canSave && online && (!workbook || !session || !permission) ? <div className="connect-card panel">
     <span className="connect-icon"><FileSpreadsheet size={22} /></span>
     <div className="connect-copy"><h2>{needsCreate && repository ? 'Create your private tracker' : choices.length && repository ? 'Choose your tracker' : workbook ? 'Reconnect to Google Sheets' : 'Connect your private tracker'}</h2>
-      <p>{needsCreate && repository ? 'Your revision data will be stored in a new private spreadsheet.' : clientId ? 'Use your Google account to sync revisions across devices.' : 'Configure a Google OAuth client to connect and sync your tracker.'}</p></div>
+      <p>{needsCreate && repository ? 'Your revision data will be stored in a new private spreadsheet.' : googleConfigured ? 'Use your Google account to sync revisions across devices.' : 'Configure a Google OAuth client to connect and sync your tracker.'}</p></div>
     {choices.length > 0 && repository ? <div className="choice-buttons">{choices.map((file, i) => <button key={file.id} className="button secondary" disabled={busy} onClick={() => {
       if (leaveDraft()) void run(() => openWorkbook(repository, file.id))
     }}>{file.name} {i + 1}</button>)}</div>
@@ -306,7 +372,7 @@ function App() {
         await openWorkbook(repository, id)
         report('Private tracker created. Import your approved plan in Weekly Planning.')
       })}>Create tracker <ArrowRight size={16} /></button>
-        : <button className="button primary" disabled={busy} onClick={() => repository ? sync() : clientId ? connect() : go('Settings')}>{repository ? 'Retry connection' : clientId ? 'Connect Google' : 'Connection settings'} <ArrowRight size={16} /></button>}
+        : <button className="button primary" disabled={busy} onClick={() => repository ? sync() : googleConfigured ? connect() : go('Settings')}>{repository ? 'Retry connection' : googleConfigured ? 'Connect Google' : 'Connection settings'} <ArrowRight size={16} /></button>}
   </div> : undefined
 
   return <div className={'app-layout' + (collapsed ? ' sidebar-small' : '')}>
@@ -334,7 +400,7 @@ function App() {
         </div>
         <div className="top-actions">
           <span className={'sync-state' + (canSave ? ' connected' : '')}><span />{!online ? 'Offline' : canSave ? 'Google Sheets' : restoring ? 'Reconnecting' : 'Disconnected'}</span>
-          <button className="icon-button" aria-label="Sync Google Sheets" disabled={busy || restoring || !online || (!repository && !clientId)} onClick={sync}><RefreshCw size={17} /></button>
+          <button className="icon-button" aria-label="Sync Google Sheets" disabled={busy || restoring || !online || (!repository && !googleConfigured)} onClick={sync}><RefreshCw size={17} /></button>
         </div>
       </header>
       <main id="content" className="main-content" tabIndex={-1}>
@@ -353,7 +419,7 @@ function App() {
           <div className="page-heading"><div><h1>Today’s revisions</h1><p>Review overdue work first and plan within your 60-minute budget.</p></div><button className="button primary" onClick={() => go('Quick Revision')}>Start revision <ArrowRight size={16} /></button></div>
           <DayPanel tracker={tracker} date={date} selectDate={setReviewDate} range={reviewRange} selectRange={setReviewRange} open={open} add={() => go('New Problems')} />
         </>}
-        {page === 'Quick Revision' && (revision ? <Recall revision={revision} completion={completed} draft={draft} change={change} save={save}
+        {page === 'Quick Revision' && (revision ? <Recall key={revision.id} revision={revision} completion={completed} review={tracker.reviews[revision.id]} draft={draft} change={change} save={save} saveReview={saveReview}
           busy={busy} canSave={canSave} index={queue.findIndex(r => r.id === revision.id)} total={queue.length} back={() => go('Today’s Revisions')} />
           : <><div className="page-heading"><div><h1>Quick revision</h1><p>Practice one problem at a time.</p></div></div><Section title="Revision queue"><Empty title="No revision is eligible right now" detail="View your schedule or review an approved plan." action={<button className="button secondary" onClick={() => go('Weekly Planning')}>Weekly planning</button>} /></Section></>)}
         {page === 'New Problems' && <NewProblems tracker={tracker} register={register} busy={busy} canSave={canSave} report={m => report(m, true)} />}
@@ -382,7 +448,7 @@ function App() {
               <button className="button secondary" disabled={busy || !online} onClick={sync}><Cloud size={17} /> Sync now</button>
               <button className="button secondary" disabled={busy} onClick={disconnect}><LogOut size={16} /> Disconnect</button>
             </div>}
-            {!clientId && <p className="helper">Set the repository’s VITE_GOOGLE_CLIENT_ID and configure the published origin in Google Cloud. See the OAuth instructions in the repository.</p>}
+            {!googleConfigured && <p className="helper">Set the repository’s VITE_GOOGLE_CLIENT_ID and configure the published origin in Google Cloud. See the OAuth instructions in the repository.</p>}
           </Section>
           <Section title="Problem catalog" detail="Import verified public problem metadata as a JSON array. This replaces the private catalog extension.">
             <p className="helper">Each record uses number, name, difficulty and the official slug.</p>

@@ -16,6 +16,8 @@ export type Revision = {
 export const FOLLOW_UPS = ['Q1', 'Q2', 'Q3', 'Q4', 'Q5'] as const
 export const RECALL_NOTE_LIMIT = 1000
 export type RecallNotes = { checkpoints: string[]; followups: string[] }
+export type SavedReview = { version: string; notes: RecallNotes }
+export type ReviewDraft = { baseVersion: string; attempt: string; notes: RecallNotes }
 
 export function emptyRecallNotes(): RecallNotes {
   return { checkpoints: CHECKPOINTS.map(() => ''), followups: FOLLOW_UPS.map(() => '') }
@@ -33,20 +35,30 @@ export function hasRecallNotes(notes?: RecallNotes) {
   return Boolean(notes && [...notes.checkpoints, ...notes.followups].some(note => note.trim()))
 }
 
+export function recallPoint(kind: 'checks' | 'followups', index: number) {
+  return (kind === 'checks' ? 'C' : 'Q') + (index + 1)
+}
+export function validPartialRecall(value: unknown, checks: boolean[], followups: boolean[]): value is string[] {
+  return Array.isArray(value) && new Set(value).size === value.length && value.every(point => {
+    const match = typeof point === 'string' && /^([CQ])([1-8])$/.exec(point)
+    return Boolean(match && (match[1] === 'C' ? checks : followups)[Number(match[2]) - 1])
+  })
+}
+
 export type Draft = {
   predicted: number | null; checks: boolean[]; followups: boolean[]; minutes: number | null
-  actualDate: string; notes: string; peeked: boolean; recallNotes?: RecallNotes; markedMisses?: string[]
+  actualDate: string; notes: string; peeked: boolean; recallNotes?: RecallNotes; markedMisses?: string[]; partial?: string[]; review?: ReviewDraft
 }
-export type Completion = Omit<Draft, 'predicted' | 'minutes' | 'markedMisses'> & { predicted: number; minutes: number; id: string; attempt: string }
+export type Completion = Omit<Draft, 'predicted' | 'minutes' | 'markedMisses' | 'review'> & { predicted: number; minutes: number; id: string; attempt: string }
 export type Drill = { date: string; checkpoint: number; completed: boolean }
 export type Week = { start: string; title: string; sheetId: number; revisions: Revision[]; drill?: Drill }
-export type Tracker = { weeks: Week[]; completions: Record<string, Completion>; registrations: Registration[]; catalog: Problem[] }
+export type Tracker = { weeks: Week[]; completions: Record<string, Completion>; reviews: Record<string, SavedReview>; registrations: Registration[]; catalog: Problem[] }
 export type Plan = {
   start: string
   revisions: { date: string; number: number; name?: string; difficulty?: Difficulty; mock?: boolean; carryId?: string }[]
   drill?: { date: string; checkpoint: number }
 }
-export const emptyTracker: Tracker = { weeks: [], completions: {}, registrations: [], catalog: [] }
+export const emptyTracker: Tracker = { weeks: [], completions: {}, reviews: {}, registrations: [], catalog: [] }
 export const todayAt = (now = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: ZONE }).format(now)
 export const dateValid = (date: unknown): date is string => {
   if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return false
@@ -109,6 +121,7 @@ export function validateDraft(draft: Draft, revision: Revision, tracker: Tracker
   if (revision.type === 'Regular' && sunday) return 'Sunday is reserved for the mock.'
   if (peekedOn(tracker, revision.number, draft.actualDate)) return 'This problem was already viewed on that date. Revisit it on a later day.'
   if (draft.checks.length !== 8 || draft.followups.length !== 5) return 'The assessment is incomplete.'
+  if (draft.partial && !validPartialRecall(draft.partial, draft.checks, draft.followups)) return 'Review the marks for partially right items.'
   if (draft.recallNotes && !validRecallNotes(draft.recallNotes)) return 'Use up to 1,000 characters per recall note.'
   if (draft.notes.length > 5000) return 'Use up to 5,000 characters in Revision notes.'
   if (!draft.notes.trim() && !hasRecallNotes(draft.recallNotes)) return 'Add a checkpoint note, follow-up note, or general revision note.'

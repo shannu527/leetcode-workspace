@@ -1,0 +1,18 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "leetcode-workspace",
+  "main": "server/worker.ts",
+  "compatibility_date": "2025-09-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "build": { "command": "npm run build:persistent" },
+  "assets": {
+    "directory": "./dist-persistent",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/google/*"]
+  },
+  "durable_objects": {
+    "bindings": [{ "name": "GOOGLE_SESSIONS", "class_name": "GoogleSession" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["GoogleSession"] }]
+}

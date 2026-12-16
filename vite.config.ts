@@ -2,10 +2,11 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 
-export default defineConfig({
-  base: '/leetcode-workspace/',
+export default defineConfig(({ mode }) => ({
+  base: mode === 'persistent' ? '/' : '/leetcode-workspace/',
   plugins: [react(), tailwindcss()],
   build: {
+    outDir: mode === 'persistent' ? 'dist-persistent' : 'dist',
     rolldownOptions: {
       output: {
         codeSplitting: {
@@ -17,4 +18,4 @@ export default defineConfig({
       },
     },
   },
-})
+}))

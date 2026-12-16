@@ -1,8 +1,8 @@
 import { type ApiError, googleRequest, type Session } from './google'
 import { combinedCatalog } from './catalog'
 import {
-  type Completion, type Problem, type Registration, type Tracker, type Week,
-  dateValid, eligible, isSlow, score, timing, todayAt, tracked, validRecallNotes, validateDraft, validatePlan, ZONE,
+  type Completion, type Problem, type Registration, type ReviewDraft, type SavedReview, type Tracker, type Week,
+  dateValid, eligible, isSlow, score, timing, todayAt, tracked, validPartialRecall, validRecallNotes, validateDraft, validatePlan, ZONE,
 } from './model'
 
 const DRIVE = 'https://www.googleapis.com/drive/v3'
@@ -57,7 +57,7 @@ function checks(sheetId: number, start: number, end: number, rows: number) {
   } }
 }
 const settings = [
-  { title: '_Events', header: ['Revision ID', 'Attempt', ...columns.slice(3, 24), 'Slow', 'Viewed answer', 'Recall notes (JSON)'] },
+  { title: '_Events', header: ['Revision ID', 'Attempt', ...columns.slice(3, 24), 'Slow', 'Viewed answer', 'Recall notes (JSON)', 'Partially right (JSON)'] },
   { title: '_Register', header: ['Solved Date', 'Problem No.', 'Problem Name', 'Difficulty', 'Attempt'] },
   { title: '_Drills', header: ['Week Start', 'Drill Date', 'Checkpoint Index', 'Completed'] },
   { title: '_Catalog', header: ['Problem No.', 'Problem Name', 'Difficulty', 'Official Slug'] },
@@ -84,13 +84,35 @@ export function decodeEvents(rows: Row[]) {
     if (recallNotes !== undefined && !validRecallNotes(recallNotes)) {
       throw new Error('The tracker contains invalid recall notes for a revision.')
     }
+    const checks = row.slice(3, 11).map(bool)
+    const followups = row.slice(12, 17).map(bool)
+    const partial: unknown = row[26] ? JSON.parse(text(row[26])) : undefined
+    if (partial !== undefined && !validPartialRecall(partial, checks, followups)) {
+      throw new Error('The tracker contains invalid partial recall marks for a revision.')
+    }
     completions[id] = {
-      id, attempt: text(row[1]), predicted, checks: row.slice(3, 11).map(bool),
-      followups: row.slice(12, 17).map(bool), minutes, actualDate: row[19],
-      notes: text(row[20]), peeked: bool(row[24]), recallNotes,
+      id, attempt: text(row[1]), predicted, checks, followups, minutes, actualDate: row[19],
+      notes: text(row[20]), peeked: bool(row[24]), recallNotes, partial,
     }
   }
   return completions
+}
+
+// Review rows have their own ID prefix so revision formulas and older clients skip them.
+const REVIEW_PREFIX = 'review:'
+export function decodeReviews(rows: Row[], completions: Record<string, Completion>) {
+  const reviews: Record<string, SavedReview> = Object.create(null)
+  for (const row of rows) {
+    const event = text(row[0])
+    if (!event.startsWith(REVIEW_PREFIX)) continue
+    const id = event.slice(REVIEW_PREFIX.length)
+    const version = text(row[1])
+    if (!completions[id] || !version || text(row[2]) !== (reviews[id]?.version ?? '')) continue
+    const notes: unknown = JSON.parse(text(row[3]))
+    if (!validRecallNotes(notes)) throw new Error('The tracker contains invalid review notes for a revision.')
+    reviews[id] = { version, notes }
+  }
+  return reviews
 }
 
 export class SheetsRepository {
@@ -184,7 +206,7 @@ export class SheetsRepository {
     const metadata = await this.metadata(id)
     const tabs = metadata.sheets.map(s => s.properties).filter(t => /^Week \d+$/.test(t.title))
     const [config, events, register, drills, catalog, ...weeks] = await this.ranges(id, [
-      "'_Config'!A1:B1", "'_Events'!A2:Z", "'_Register'!A2:E", "'_Drills'!A2:D", "'_Catalog'!A2:D",
+      "'_Config'!A1:B1", "'_Events'!A2:AA", "'_Register'!A2:E", "'_Drills'!A2:D", "'_Catalog'!A2:D",
       ...tabs.map(tab => quoted(tab.title) + '!A2:AF'),
     ])
     if (text(config.values?.[0]?.[1]) !== VERSION) throw new Error('The workbook schema version is unsupported.')
@@ -195,11 +217,14 @@ export class SheetsRepository {
         registrations.set(number, { solved: row[0], number, name: text(row[2]), difficulty: row[3] as Problem['difficulty'] })
       }
     }
+    const eventRows = events.values ?? []
+    const completions = decodeEvents(eventRows)
     return {
       catalog: (catalog.values ?? []).filter(r => r[0]).map(row => ({
         number: Number(row[0]), name: text(row[1]), difficulty: row[2] as Problem['difficulty'], slug: text(row[3]),
       })),
-      completions: decodeEvents(events.values ?? []),
+      completions,
+      reviews: decodeReviews(eventRows, completions),
       registrations: [...registrations.values()],
       weeks: tabs.map((tab, index): Week => {
         const rows = weeks[index]?.values ?? []
@@ -222,7 +247,7 @@ export class SheetsRepository {
       if (previous.attempt === completion.attempt && JSON.stringify(previous) === JSON.stringify({
         id: completion.id, attempt: completion.attempt, predicted: completion.predicted, checks: completion.checks,
         followups: completion.followups, minutes: completion.minutes, actualDate: completion.actualDate,
-        notes: completion.notes, peeked: completion.peeked, recallNotes: completion.recallNotes,
+        notes: completion.notes, peeked: completion.peeked, recallNotes: completion.recallNotes, partial: completion.partial,
       })) return before
       throw new Error('This revision was saved elsewhere. Sync to view the confirmed revision.')
     }
@@ -235,11 +260,12 @@ export class SheetsRepository {
     }
     let failure: unknown
     try {
-      await this.append(id, '_Events', 'Z', [
+      await this.append(id, '_Events', 'AA', [
         revision.id, completion.attempt, completion.predicted, ...completion.checks, score(completion.checks),
         ...completion.followups, score(completion.followups), completion.minutes, completion.actualDate, completion.notes,
         completion.predicted - score(completion.checks), timing(completion.actualDate, revision.date), isSlow(completion, revision), completion.peeked,
         completion.recallNotes ? JSON.stringify(completion.recallNotes) : '',
+        completion.partial?.length ? JSON.stringify(completion.partial) : '',
       ])
     } catch (error) { failure = error }
     const after = await this.load(id)
@@ -247,6 +273,28 @@ export class SheetsRepository {
     if (winner?.attempt === completion.attempt) return after
     if (winner) throw new Error('Another device saved this revision first. Sync to view the confirmed entry.')
     throw failure ?? new Error('Google has not confirmed the save. Sync before retrying.')
+  }
+  async saveReview(id: string, revisionId: string, draft: ReviewDraft) {
+    await this.privateFile(id)
+    const before = await this.load(id)
+    if (!before.completions[revisionId]) throw new Error('Save the recall attempt before saving review notes.')
+    if (!validRecallNotes(draft.notes)) throw new Error('Use up to 1,000 characters per review note.')
+    const previous = before.reviews[revisionId]
+    const notes = JSON.stringify(draft.notes)
+    if (previous?.version === draft.attempt && JSON.stringify(previous.notes) === notes) return before
+    if ((previous?.version ?? '') !== draft.baseVersion) {
+      throw new Error('Review notes changed on another device. Sync and check the latest notes before saving.')
+    }
+    let failure: unknown
+    try {
+      await this.append(id, '_Events', 'AA', [REVIEW_PREFIX + revisionId, draft.attempt, draft.baseVersion, notes])
+    } catch (error) { failure = error }
+    const after = await this.load(id)
+    if (after.reviews[revisionId]?.version === draft.attempt) return after
+    if ((after.reviews[revisionId]?.version ?? '') !== draft.baseVersion) {
+      throw new Error('Another device saved review notes first. Sync and check the latest notes.')
+    }
+    throw failure ?? new Error('Google has not confirmed the review notes. Sync before retrying.')
   }
   async register(id: string, registration: Registration, attempt: string) {
     await this.privateFile(id)

@@ -6,6 +6,7 @@
   --background: #F5F6F8; --surface: #FFFFFF; --subtle: #EDF0F3; --border: #D5DBE2;
   --ink: #202B38; --muted: #526174; --accent: #287D69; --accent-strong: #216b59;
   --accent-bg: #e8f2ee; --correct: #E3F1E8; --correct-text: #205B36;
+  --partial: #fbedd0; --partial-text: #725017;
   --missed: #F9DDE0; --missed-text: #922E38; --mock: #E5ECF8;
   --sidebar: #f9fafb; --button-ink: #fff;
   background: var(--background); color: var(--ink); font-size: 14px;
@@ -15,6 +16,7 @@
   --background: #141618; --surface: #202326; --subtle: #2A2E32; --border: #3B4046;
   --ink: #F1F3F5; --muted: #B1BAC4; --accent: #74C6AB; --accent-strong: #90d8c0;
   --accent-bg: #263b34; --correct: #203B30; --correct-text: #A0E0B7;
+  --partial: #46381f; --partial-text: #ffe0a0;
   --missed: #42292D; --missed-text: #FFB4BA; --mock: #283442;
   --sidebar: #1a1c1e; --button-ink: #132b24;
 }
@@ -179,11 +181,15 @@ section.panel { padding: 17px 19px; }
 .check-option label { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; }
 .check-option input { width: 17px; height: 17px; flex-shrink: 0; }
 .assessment-result { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
-.mark-missed { display: inline-grid; place-items: center; flex: 0 0 32px; height: 32px; border-radius: 5px; color: var(--muted); }
+.mark-missed, .mark-partial { display: inline-grid; place-items: center; flex: 0 0 32px; height: 32px; border-radius: 5px; color: var(--muted); }
 .mark-missed:hover:not(:disabled), .mark-missed[aria-pressed="true"] {
   color: var(--missed-text); background: var(--missed);
 }
-.mark-missed[aria-pressed="true"] { box-shadow: inset 0 0 0 1px currentColor; }
+.mark-missed[aria-pressed="true"], .mark-partial[aria-pressed="true"] { box-shadow: inset 0 0 0 1px currentColor; }
+.mark-partial:hover:not(:disabled), .mark-partial[aria-pressed="true"], .check-option.partial {
+  color: var(--partial-text); background: var(--partial);
+}
+.half-mark { font-size: 18px; line-height: 1; }
 .check-option.correct { color: var(--correct-text); background: var(--correct); }
 .check-option.missed { color: var(--missed-text); background: var(--missed); }
 .form-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 13px; align-items: end; }
@@ -310,3 +316,17 @@ section.panel { padding: 17px 19px; }
 .recall-item + .recall-item { margin-top: 4px; }
 .point-note-saved { white-space: pre-wrap; overflow-wrap: anywhere; }
 .recall-copy { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+.recall-note-entry { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 5px; align-items: start; }
+.dictation-button { display: grid; place-items: center; width: 38px; height: 38px; border: 1px solid var(--border); border-radius: 8px; color: var(--muted); }
+.dictation-button:hover:not(:disabled), .dictation-button[aria-pressed="true"] { color: var(--accent-strong); background: var(--accent-bg); }
+.dictation-status, .dictation-message { margin-inline: 4px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.dictation-status > span { color: var(--accent-strong); }
+
+.note-tabs { display: flex; gap: 6px; padding-bottom: 6px; border-bottom: 1px solid var(--border); }
+.note-tabs button { padding: 7px 12px; border-radius: 6px; color: var(--muted); font-size: 13px; font-weight: 600; }
+.note-tabs button[aria-selected="true"] { background: var(--accent-bg); color: var(--accent-strong); }
+.recall-form[hidden] { display: none; }
+.review-point > span { flex: 1; min-width: 0; }
+.original-note { font-size: 12px; color: var(--muted); }
+.original-note summary { padding: 3px 4px; cursor: pointer; }

@@ -1,6 +1,6 @@
 # LeetCode Workspace user and planning guide
 
-**Reference version:** Modern Slate V5.1 with Overview date-range review and individual recall notes
+**Reference version:** Modern Slate V5.1 with dictation, partial marks, and separate review notes
 
 **Calendar:** America/Los_Angeles (Pacific time)
 
@@ -13,12 +13,12 @@ Keep this guide in your ongoing ChatGPT planning conversation. Share the guide o
 3. In **Weekly Planning**, paste the approved Week 1 JSON into **Approved plan JSON** or choose the private JSON file. Click **Review plan**, check the dates and totals, then click **Approve and import**. Check the revision count, total minutes, and Sunday mock against your approved plan.
 4. Return to **Overview**. Use the week dropdown if the dashboard is showing a different week.
 
-Google permission lets the app find the tracker in Drive and read and write it in Sheets. It does not provide Gmail inbox access. After you connect once, refreshing the same tab can reopen your tracker automatically while the token is valid and the browser keeps the session in memory. A new tab, an expired session, a browser that clears the session, or **Settings → Disconnect** can require **Connect Google** again. Use the same account to reopen your existing tracker. A green Google Sheets indicator shows the connection is active.
+Google permission lets the app find the tracker in Drive and read and write it in Sheets. It does not provide Gmail inbox access. On the GitHub Pages site, refreshing the same tab can reopen your tracker automatically while the token is valid and the browser keeps the session in memory. If you set up the persistent hosted version, opening it again can renew access after a full close. A new tab, an expired session, a browser that clears the session, or **Settings → Disconnect** can require **Connect Google** again. Use the same account to reopen your existing tracker. A green Google Sheets indicator shows the connection is active.
 
 ## 2. Use the app each day
 
 1. Open **Overview → Start revision** or select a problem under **Today’s Revisions**. Overdue regular work comes first. If due work is done and time remains, the queue can offer the next eligible scheduled regular revision.
-2. Before attempting the problem, **predict your recall score from 0 to 8**. Write what comes to mind in the note field under each checkpoint, before you check the solution. A one-line trigger is enough. After checking, tick what you recalled correctly and use the × button to mark each miss. The checkbox and × are mutually exclusive. On save, any unchecked item counts as missed.
+2. Before attempting the problem, **predict your recall score from 0 to 8**. Write what comes to mind in the note field under each checkpoint, before you check the solution. A one-line trigger is enough. Use ✓ for fully right, ◐ for partially right, and × for missed. ✓ and ◐ count toward the right-answer total, and the report shows them separately. Use the note to capture how much you recalled. On save, an unmarked item counts as missed.
 
    | Checkbox | Checkpoint | Drill index for plan JSON |
    |---|---|---|
@@ -31,9 +31,15 @@ Google permission lets the app find the tracker in Drive and read and write it i
    | C7 | Optimized Complexity | 6 |
    | C8 | Edge Cases | 7 |
 
-3. Answer the five permanent interview follow-ups from your external notes. Write each answer from memory in its **Q1–Q5** note field, then tick the ones you recalled correctly. Keep the question text in your external notes. If you looked at the answer, click **Record answer viewed**. Revisit it on another day.
-4. Enter **Minutes taken**, your **Actual revision date**, and add any extra observations in **Revision notes**. You can leave the general field blank if you wrote at least one individual recall note. Use **Copy recall for scoring** before saving to share your raw notes. Open a saved attempt and use **Copy assessment report** to share the notes with ✓ Correct and ✗ Missed beside each result. If you finish a Monday problem on Tuesday, enter Tuesday. The app preserves Monday as the scheduled date.
+3. Answer the five permanent interview follow-ups from your external notes. Write each answer from memory in its **Q1–Q5** note field and use the same three marks. Keep the question text in your external notes. If you looked at the answer, click **Record answer viewed**. Revisit it on another day.
+4. Enter **Minutes taken**, your **Actual revision date**, and add any extra observations in **Revision notes**. You can leave the general field blank if you wrote at least one individual recall note. Use **Copy recall for scoring** before saving to share your raw notes. Open a saved attempt and use **Copy assessment report** to share ✓ Correct, ◐ Partially right and ✗ Missed along with both sets of saved notes. If you finish a Monday problem on Tuesday, enter Tuesday. The app preserves Monday as the scheduled date.
 5. Click **Save revision** to review the completed record or **Save & next pending** to continue. Wait for the confirmation that it saved to Google Sheets. The app calculates actual recall, follow-up score, prediction gap (predicted minus actual), early/on-time/late status, and time-limit violations. A saved 0/8 counts as completed.
+
+### Dictate and review
+
+- Tap the microphone beside a checkpoint or follow-up note, speak, then tap the square to stop. Final text is appended to that note and can be edited. If the in-app microphone is unavailable, use your keyboard’s dictation where supported. The browser or keyboard may process speech online.
+- Choose **Save revision** to keep the recall attempt open. Switch from **Recall notes** to **Review notes**, compare against the answer, and type or dictate the details you missed under the relevant item. **Original recall** lets you see what you first wrote.
+- Click **Save review notes**. You can open the completed attempt from **Revision History** and add more corrections later. Your original recall notes and score stay available. The report and weekly handoff include the saved review notes separately.
 
 **Example:** You revise an overdue problem on Tuesday. You predicted 6/8, recalled 5/8 checkpoints and 3/5 follow-ups, and took 13 minutes. Save Tuesday as the actual date and note the missed items. The app shows a prediction gap of +1. For a Medium problem, 13 minutes is within its 15-minute threshold. Use your own results when logging.
 
@@ -77,7 +83,7 @@ Success requires **8/8 checkpoints, at least 4/5 follow-ups, within the time lim
 | **Website → ChatGPT** | A fresh handoff after your last session of the week | **Weekly Planning → Copy handoff**, then paste it into your planning chat. **Download JSON** is an alternative if you prefer to attach a file. |
 | **ChatGPT → Website** | Only the approved next-week schedule JSON | **Weekly Planning → Approved plan JSON**, or **Choose JSON file**. Click **Review plan → Approve and import**. |
 
-The handoff includes historical plans and completed results, outstanding revisions, checkpoint and follow-up hit rates, prediction gaps, time efficiency, newly registered problems, retention recommendations, early retry candidates, and proposed mock and drill details. It can contain your private revision notes, including individual checkpoint and follow-up notes. Share it in your private planning conversation. Your workbook already contains the saved data, so the handoff is the weekly input for planning.
+The handoff includes historical plans and completed results, outstanding revisions, checkpoint and follow-up hit rates, prediction gaps, time efficiency, newly registered problems, retention recommendations, early retry candidates, and proposed mock and drill details. It can contain your private revision notes, including original recall notes, partial marks and post-save review notes. Share it in your private planning conversation. Your workbook already contains the saved data, so the handoff is the weekly input for planning.
 
 ### Instructions to paste into the planning chat
 
@@ -110,7 +116,7 @@ Use dates in `YYYY-MM-DD` format. This example is illustrative. For a real impor
 |---|---|
 | **Overview** | View planned, completed and pending work, revision minutes, average scores, newly solved and unique tracked problems, and the Sunday mock. Select a week, a single day, or an inclusive date range. |
 | **Today’s Revisions** | Open due or overdue problems, see completed work and registered problems for the review date, and check time remaining. |
-| **Quick Revision** | Record one recall attempt and its five follow-up results. |
+| **Quick Revision** | Type or dictate recall notes, mark right or missed items, and save separate corrections in Review notes. |
 | **New Problems** | Register a solved problem using a verified title and solved date. |
 | **Performance Analytics** | Review checkpoint and follow-up hit rates, prediction gaps, time efficiency, and historical trends. Averages use completed attempts. **N/A** means there is insufficient data. |
 | **Revision History** | Filter approved records by week and view pending, completed, and carried revisions. |

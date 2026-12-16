@@ -449,3 +449,136 @@ test('an expired authorization on refresh falls back to Connect Google', async (
   await expect(page.getByRole('button', { name: 'Connect Google' })).toBeEnabled()
   expect(google.authorizations).toBe(1)
 })
+
+test('partial recall counts as right and stays separately marked in history and handoff', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+  await connect(page)
+  await importWeek(page)
+  await enterRevision(page)
+
+  const c1 = page.getByRole('checkbox', { name: 'C1. Brute Force', exact: true })
+  const partial = page.getByRole('button', { name: 'Mark C1. Brute Force partially right', exact: true })
+  await c1.check()
+  await partial.click()
+  await expect(c1).not.toBeChecked()
+  await expect(partial).toHaveAttribute('aria-pressed', 'true')
+  await c1.check()
+  await expect(partial).toHaveAttribute('aria-pressed', 'false')
+  await partial.click()
+  await page.getByRole('button', { name: 'Mark C1. Brute Force missed', exact: true }).click()
+  await expect(partial).toHaveAttribute('aria-pressed', 'false')
+  await partial.click()
+  await page.getByRole('textbox', { name: 'C1. Brute Force recall note', exact: true }).fill('Recalled pair enumeration; missed the termination rule.')
+  await page.getByRole('button', { name: 'Mark Q1 partially right', exact: true }).click()
+  await expect(page.getByText('1 / 8', { exact: true })).toBeVisible()
+  await expect(page.getByText('1 / 5', { exact: true })).toBeVisible()
+
+  await page.getByRole('button', { name: 'Save revision', exact: true }).click()
+  await expect(page.getByText('Revision saved to your Google Sheet.')).toBeVisible()
+  await nav(page, 'Revision History')
+  await page.getByRole('button', { name: /Two Sum/ }).click()
+  await expect(page.getByText('Partially right', { exact: true })).toHaveCount(2)
+  await page.getByRole('button', { name: 'Copy assessment report' }).click()
+  await expect(page.getByText('Assessment report copied.')).toBeVisible()
+  const report = await page.evaluate(() => navigator.clipboard.readText())
+  expect(report).toContain('C1. Brute Force: Recalled pair enumeration; missed the termination rule. [◐ Partially right]')
+  expect(report).toContain('Q1: (blank) [◐ Partially right]')
+
+  await nav(page, 'Weekly Planning')
+  await page.getByRole('button', { name: 'Copy handoff' }).click()
+  await expect(page.getByText('Handoff copied.')).toBeVisible()
+  const data = JSON.parse(await page.evaluate(() => navigator.clipboard.readText()))
+  const assessment = data.completedRevisions[0].assessment
+  expect(assessment.checks[0]).toBe(true)
+  expect(assessment.followups[0]).toBe(true)
+  expect(assessment.partial).toEqual(['C1', 'Q1'])
+})
+
+test('dictation supports saved recall and separate post-save review notes without overwriting typed text', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+  await page.addInitScript(() => {
+    type FixtureResult = { resultIndex: number; results: { isFinal: boolean; 0: { transcript: string } }[] }
+    class FixtureRecognition {
+      onstart?: () => void
+      onresult?: (event: FixtureResult) => void
+      onerror?: (event: { error: string }) => void
+      onend?: () => void
+      result = (event: Event) => this.onresult?.((event as CustomEvent<FixtureResult>).detail)
+      denied = () => this.onerror?.({ error: 'not-allowed' })
+      start() {
+        window.addEventListener('fixture-speech-result', this.result)
+        window.addEventListener('fixture-microphone-denied', this.denied)
+        this.onstart?.()
+      }
+      stop() { this.abort(); this.onend?.() }
+      abort() {
+        window.removeEventListener('fixture-speech-result', this.result)
+        window.removeEventListener('fixture-microphone-denied', this.denied)
+      }
+    }
+    Object.defineProperty(window, 'SpeechRecognition', { value: FixtureRecognition })
+  })
+  await connect(page)
+  await importWeek(page)
+  await enterRevision(page)
+  const checkpointNote = page.getByRole('textbox', { name: 'C1. Brute Force recall note', exact: true })
+  await checkpointNote.fill('Typed trigger.')
+  await page.getByRole('button', { name: 'Dictate C1. Brute Force recall note' }).click()
+  await expect(page.getByText('Listening…', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Save revision', exact: true })).toBeDisabled()
+  const speak = (transcript: string, isFinal: boolean) => page.evaluate(({ transcript, isFinal }) => {
+    window.dispatchEvent(new CustomEvent('fixture-speech-result', {
+      detail: { resultIndex: 0, results: [{ 0: { transcript }, isFinal }] },
+    }))
+  }, { transcript, isFinal })
+  await speak('Try each', false)
+  await expect(page.getByText('Try each', { exact: true })).toBeVisible()
+  await expect(checkpointNote).toHaveValue('Typed trigger.')
+  await speak('Try each pair.', true)
+  await speak('Try each pair.', true)
+  await expect(checkpointNote).toHaveValue('Typed trigger. Try each pair.')
+  await page.getByRole('button', { name: 'Stop dictation for C1. Brute Force recall note' }).click()
+
+  await page.getByRole('button', { name: 'Dictate Q1 recall note', exact: true }).click()
+  await speak('Return both indices.', true)
+  await expect(page.getByRole('textbox', { name: 'Q1 recall note', exact: true })).toHaveValue('Return both indices.')
+  await page.evaluate(() => window.dispatchEvent(new Event('fixture-microphone-denied')))
+  await expect(page.getByText(/Microphone access is unavailable/)).toBeVisible()
+  await expect(checkpointNote).toHaveValue('Typed trigger. Try each pair.')
+  await page.getByRole('button', { name: 'Save revision', exact: true }).click()
+  await expect(page.getByText('Revision saved to your Google Sheet.')).toBeVisible()
+  await expect(page.getByText('Return both indices.', { exact: true })).toBeVisible()
+
+  await page.getByRole('tab', { name: 'Review notes', exact: true }).click()
+  const reviewField = page.getByRole('textbox', { name: 'C1. Brute Force review note', exact: true })
+  await reviewField.fill('After checking:')
+  await page.getByRole('button', { name: 'Dictate C1. Brute Force review note' }).click()
+  await speak('I omitted the distinct indices condition.', true)
+  await expect(reviewField).toHaveValue('After checking: I omitted the distinct indices condition.')
+  await page.getByRole('button', { name: 'Stop dictation for C1. Brute Force review note' }).click()
+  await page.getByRole('textbox', { name: 'Q1 review note', exact: true }).fill('Explain why duplicate values can form a pair.')
+  await page.getByRole('button', { name: 'Save review notes', exact: true }).click()
+  await expect(page.getByText('Review notes saved to your Google Sheet.')).toBeVisible()
+  await nav(page, 'Revision History')
+  await page.getByRole('button', { name: /Two Sum/ }).click()
+  await expect(page.getByText('Typed trigger. Try each pair.', { exact: true })).toBeVisible()
+  await page.getByRole('tab', { name: 'Recall notes', exact: true }).focus()
+  await page.keyboard.press('ArrowRight')
+  await expect(page.getByRole('tab', { name: 'Review notes', exact: true })).toHaveAttribute('aria-selected', 'true')
+  await expect(reviewField).toHaveValue('After checking: I omitted the distinct indices condition.')
+  await expect(page.getByRole('textbox', { name: 'Q1 review note', exact: true })).toHaveValue('Explain why duplicate values can form a pair.')
+  await page.getByRole('button', { name: 'Copy assessment report' }).click()
+  await expect(page.getByText('Assessment report copied.')).toBeVisible()
+  const report = await page.evaluate(() => navigator.clipboard.readText())
+  expect(report).toContain('Typed trigger. Try each pair.')
+  expect(report).toContain('Review note: After checking: I omitted the distinct indices condition.')
+
+  await nav(page, 'Weekly Planning')
+  await page.getByRole('button', { name: 'Copy handoff' }).click()
+  await expect(page.getByText('Handoff copied.')).toBeVisible()
+  const handoff = JSON.parse(await page.evaluate(() => navigator.clipboard.readText()))
+  const saved = handoff.completedRevisions[0]
+  expect(saved.assessment.recallNotes.checkpoints[0]).toBe('Typed trigger. Try each pair.')
+  expect(saved.reviewNotes.checkpoints[0]).toBe('After checking: I omitted the distinct indices condition.')
+  expect(saved.reviewNotes.followups[0]).toBe('Explain why duplicate values can form a pair.')
+})

@@ -165,3 +165,9 @@ vite.config.ts.timestamp-*
 # Browser test output
 playwright-report/
 test-results/
+
+# Persistent sign-in build and local Worker secrets
+dist-persistent/
+.wrangler/
+.dev.vars
+.dev.vars.*
