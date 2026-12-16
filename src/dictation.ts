@@ -130,9 +130,14 @@ export function useDictation() {
         return
       }
       const reason = error === 'not-allowed' || error === 'service-not-allowed'
-        ? 'Microphone access is unavailable. Check browser permissions or use keyboard dictation.'
-        : error === 'no-speech' ? 'No speech was detected. Tap the microphone to try again.'
-          : 'Dictation was interrupted. Your captured text is still here. Try again or use keyboard dictation.'
+        ? 'Microphone access is unavailable. Allow microphone access for this site in your browser settings.'
+        : error === 'audio-capture'
+          ? 'No microphone was detected. Check that your microphone is connected and available to this browser.'
+          : error === 'network'
+            ? 'Speech recognition could not reach the browser’s speech service. Check your connection and try again, or use your keyboard’s dictation.'
+            : error === 'no-speech'
+              ? 'No speech was detected. Tap the microphone to try again.'
+              : 'Dictation stopped unexpectedly. Tap the microphone to try again.'
       finish(capture, capture.stopping ? 'Dictation stopped.' : reason)
     }
     recognition.onend = () => {

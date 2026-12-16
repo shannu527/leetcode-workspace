@@ -539,16 +539,19 @@ test('dictation supports saved recall and separate post-save review notes withou
       phrases: { phrase: string }[] = []
       result = (event: Event) => this.onresult?.((event as CustomEvent<FixtureResult>).detail)
       denied = () => this.onerror?.({ error: 'not-allowed' })
+      networkFailed = () => this.onerror?.({ error: 'network' })
       start() {
         document.documentElement.dataset.dictationHints = this.phrases.map(item => item.phrase).join(',')
         window.addEventListener('fixture-speech-result', this.result)
         window.addEventListener('fixture-microphone-denied', this.denied)
+        window.addEventListener('fixture-speech-network-error', this.networkFailed)
         this.onstart?.()
       }
       stop() { this.abort(); this.onend?.() }
       abort() {
         window.removeEventListener('fixture-speech-result', this.result)
         window.removeEventListener('fixture-microphone-denied', this.denied)
+        window.removeEventListener('fixture-speech-network-error', this.networkFailed)
       }
     }
     class FixturePhrase {
@@ -584,6 +587,12 @@ test('dictation supports saved recall and separate post-save review notes withou
   await page.getByRole('textbox', { name: 'Dictated text', exact: true }).fill('Try every pair.')
   await page.getByRole('button', { name: 'Insert', exact: true }).click()
   await expect(checkpointNote).toHaveValue('Typed trigger. Try every pair.')
+
+  await page.getByRole('button', { name: 'Dictate Q1 recall note', exact: true }).click()
+  await page.evaluate(() => window.dispatchEvent(new Event('fixture-speech-network-error')))
+  await expect(page.getByText(/Speech recognition could not reach the browser’s speech service/)).toBeVisible()
+  await page.getByRole('button', { name: 'Dictate Q1 recall note', exact: true }).click()
+  await page.getByRole('button', { name: 'Stop dictation for Q1 recall note', exact: true }).click()
 
   await page.getByRole('button', { name: 'Dictate Q1 recall note', exact: true }).click()
   await speak('Return both indices.', true)
