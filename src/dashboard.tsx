@@ -6,9 +6,12 @@ import {
   completedIn, dateLabel, dateRange, daysOf, minutesUsed, pending, todayAt, tracked, weekStart,
 } from './model'
 import { Empty, Section, RevisionRow, addAction, format, percent } from './ui'
+import { RangePicker, RangeReview } from './range-review'
+import type { DateSpan } from './review-range'
 
 type DashboardProps = {
   tracker: Tracker; start: string; selectWeek: (start: string) => void; date: string; selectDate: (date: string) => void
+  range?: DateSpan; selectRange: (range?: DateSpan) => void
   open: (revision: Revision) => void; recall: () => void; add: () => void; plan: () => void; connect?: ReactNode
 }
 const chartStyle = { background: 'var(--surface)', color: 'var(--ink)', borderColor: 'var(--border)', borderRadius: 10 }
@@ -18,7 +21,7 @@ function Metric({ icon, title, value, detail, accent }: { icon: ReactNode; title
 function Progress({ value, max = 60 }: { value: number; max?: number }) {
   return <div className="progress" role="progressbar" aria-label="Revision minutes" aria-valuemin={0} aria-valuemax={max} aria-valuenow={Math.min(max, value)}><span style={{ width: Math.min(100, value / max * 100) + '%' }} /></div>
 }
-export function Dashboard({ tracker, start, selectWeek, date, selectDate, open, recall, add, plan, connect }: DashboardProps) {
+export function Dashboard({ tracker, start, selectWeek, date, selectDate, range, selectRange, open, recall, add, plan, connect }: DashboardProps) {
   const current = weekStart(todayAt())
   const end = addDays(start, 6)
   const week = tracker.weeks.find(item => item.start === start)
@@ -32,6 +35,7 @@ export function Dashboard({ tracker, start, selectWeek, date, selectDate, open, 
   const mockComplete = mock && tracker.completions[mock.id]
   const choices = [...new Set([start, current, ...tracker.weeks.map(item => item.start)])].sort()
   const index = choices.indexOf(start)
+  const picker = <RangePicker date={date} range={range} onSelect={selectRange} />
 
   return <>
     <div className="page-heading"><div><h1>Weekly overview</h1><p>See what’s due and how your recall is improving.</p></div><button className="button primary" onClick={recall}><CalendarCheck size={17} /> Start revision <ArrowRight size={16} /></button></div>
@@ -55,7 +59,9 @@ export function Dashboard({ tracker, start, selectWeek, date, selectDate, open, 
       <Metric icon={<Layers3 />} title="Tracked problems" value={tracked(tracker).size} detail="Unique across all weeks" />
     </div>
     <div className="overview-grid">
-      <DayPanel tracker={tracker} date={date} selectDate={selectDate} open={open} add={add} />
+      {range ? <RangeReview tracker={tracker} range={range} open={open} actions={<div className="range-actions">
+        {picker}<button className="button secondary compact" onClick={() => selectRange(undefined)}>Clear range</button>
+      </div>} /> : <DayPanel tracker={tracker} date={date} selectDate={selectDate} open={open} add={add} rangePicker={picker} />}
       <div className="overview-aside">
         <Section title="Revision time" detail="Planned and actual minutes by day">
           <WeekChart tracker={tracker} start={start} />
@@ -70,7 +76,7 @@ export function Dashboard({ tracker, start, selectWeek, date, selectDate, open, 
   </>
 }
 
-export function DayPanel({ tracker, date, selectDate, open, add }: Pick<DashboardProps, 'tracker' | 'date' | 'selectDate' | 'open' | 'add'>) {
+export function DayPanel({ tracker, date, selectDate, open, add, rangePicker }: Pick<DashboardProps, 'tracker' | 'date' | 'selectDate' | 'open' | 'add'> & { rangePicker?: ReactNode }) {
   const used = minutesUsed(tracker, date)
   const sunday = date === addDays(weekStart(date), 6)
   const due = pending(tracker).filter(r => sunday ? r.type === 'Mock' && r.slot === date : r.type === 'Regular' && r.slot <= date)
@@ -78,7 +84,7 @@ export function DayPanel({ tracker, date, selectDate, open, add }: Pick<Dashboar
   const completed = activeRevisions(tracker).filter(r => tracker.completions[r.id]?.actualDate === date)
   const solved = tracker.registrations.filter(problem => problem.solved === date)
   return <Section title="Daily review" detail={dateLabel(date, { weekday: 'long', month: 'long', day: 'numeric' })}
-    action={<input className="date-input" type="date" aria-label="Review date" value={date} onChange={event => { if (event.target.value) selectDate(event.target.value) }} />}>
+    action={<div className="range-actions"><input className="date-input" type="date" aria-label="Review date" value={date} onChange={event => { if (event.target.value) selectDate(event.target.value) }} />{rangePicker}</div>}>
     <div className="day-budget"><span><strong>{used}</strong> / 60 min</span><span>{Math.max(0, 60 - used)} min remaining</span><Progress value={used} /></div>
     <div className="stack-list"><h3>Due revisions <span>{due.length}</span></h3>
       {due.length ? due.map(r => <RevisionRow key={r.id} revision={r} open={() => open(r)} />) : <Empty title="No revisions due" detail={sunday ? 'Sunday is reserved for the mock.' : 'Approved revisions will appear here.'} />}

@@ -5,8 +5,8 @@
 | Check | Result |
 | --- | --- |
 | ESLint, strict TypeScript and production Vite build | Passed |
-| Vitest | 8 passed. Date and timezone boundaries, score statistics, intervals, reset rules, Sunday constraints, budgets, plan validation, catalog matching and canonical event decoding. |
-| Playwright and Google request fixtures | 11 passed. Creation, discovery, reauthorization, loss of a save response, duplicate detection, plan review and approval, carry-forward, drill completion, assessment states, and the cross-device flow. |
+| Vitest | 10 passed. Inclusive result dates, carry-forward deduplication, date and timezone boundaries, score statistics, intervals, reset rules, Sunday constraints, budgets, plan validation, catalog matching and canonical event decoding. |
+| Playwright and Google request fixtures | 13 passed. Overview range previews, keyboard and touch selection, problem statuses, creation, discovery, reauthorization, loss of a save response, duplicate detection, plan review and approval, carry-forward, drill completion, assessment states, and the cross-device flow. |
 | Responsive and Day, Night, System appearance | Browser checks at 390, 768 and 1440 pixels. Desktop and mobile screenshots visually inspected in both palettes. |
 | Automated accessibility | No axe WCAG A/AA violations on the overview and recall screens under the tested themes. |
 | PWA | Verified base-path manifest, offline reload, public-only precache and user-approved activation of a waiting worker. |

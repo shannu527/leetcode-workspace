@@ -260,3 +260,37 @@ section.panel { padding: 17px 19px; }
 .chart-legend span { display: inline-flex; align-items: center; gap: 5px; }
 .chart-legend i { background: var(--mock); border: 1px solid var(--border); border-radius: 3px; width: 10px; height: 10px; }
 .chart-legend span:nth-child(2) i { background: var(--accent); border-color: var(--accent); }
+
+.range-actions, .range-counts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.range-actions { justify-content: flex-end; }
+.range-counts { margin-bottom: 4px; }
+.range-review .stack-list + .stack-list { border-top: 1px solid var(--border); padding-top: 10px; }
+.range-registration { cursor: default; }
+.range-registration:hover { background: transparent; }
+.range-dialog {
+  margin: auto; padding: 16px; width: min(360px, calc(100% - 24px)); max-height: calc(100% - 24px);
+  color: var(--ink); background: var(--surface); border: 1px solid var(--border); border-radius: 11px;
+}
+.range-dialog::backdrop { background: #14161880; }
+.range-dialog .rdp-root {
+  --rdp-day-width: 100%; --rdp-day-height: 40px;
+  --rdp-day_button-width: 100%; --rdp-day_button-height: 36px;
+  --rdp-accent-color: var(--accent-strong);
+  --rdp-accent-background-color: var(--accent-bg);
+  --rdp-range_start-date-background-color: var(--accent-strong);
+  --rdp-range_end-date-background-color: var(--accent-strong);
+  --rdp-range_start-color: var(--button-ink);
+  --rdp-range_end-color: var(--button-ink);
+  --rdp-day_button-border-radius: 7px;
+}
+.range-dialog .rdp-months, .range-dialog .rdp-month, .range-dialog .rdp-month_grid { width: 100%; }
+.range-dialog .rdp-month_grid { table-layout: fixed; }
+.range-dialog .rdp-day_button:hover { background: var(--subtle); color: var(--ink); }
+.range-dialog .rdp-day_button:focus-visible { outline-offset: -2px; }
+.range-dialog .rdp-weekday { color: var(--muted); opacity: 1; }
+.range-dialog .rdp-month_caption { font-size: 15px; }
+.range-dialog-footer { min-height: 32px; padding-top: 8px; color: var(--muted); font-size: 12px; }
+@media (max-width: 430px) {
+  .range-actions .date-input { width: 124px; }
+  .range-actions { gap: 4px; }
+}

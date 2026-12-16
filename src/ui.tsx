@@ -20,15 +20,18 @@ export function Section({ title, detail, action, children, className = '' }: {
     <header className="section-head"><div><h2>{title}</h2>{detail && <p>{detail}</p>}</div>{action}</header>{children}
   </section>
 }
-export function RevisionRow({ revision, completion, open }: {
-  revision: Revision; completion?: Completion; open: () => void
+export function RevisionRow({ revision, completion, open, showStatus }: {
+  revision: Revision; completion?: Completion; open: () => void; showStatus?: boolean
 }) {
   return <button className="revision-row" onClick={open}>
     <span className={'row-symbol ' + (completion ? 'done' : revision.type === 'Mock' ? 'mock' : '')}>
       {completion ? <Check size={16} /> : <CalendarDays size={16} />}
     </span>
-    <span className="row-name"><strong>{revision.name}</strong><small>#{revision.number} · {dateLabel(revision.slot)}{revision.type === 'Mock' ? ' · Sunday mock' : ''}</small></span>
-    <span className="row-result">{completion ? score(completion.checks) + '/8' : <><Clock3 size={14} />{revision.limit} min</>}</span>
+    <span className="row-name"><strong>{revision.name}</strong><small>#{revision.number} · {showStatus ? 'Scheduled ' : ''}{dateLabel(showStatus ? revision.date : revision.slot)}{revision.type === 'Mock' ? ' · Sunday mock' : ''}</small>
+      {showStatus && revision.slot !== revision.date && <small>Moved to {dateLabel(revision.slot)}</small>}
+      {showStatus && completion && <small>Completed {dateLabel(completion.actualDate)} · {score(completion.checks)}/8 recall</small>}
+    </span>
+    {showStatus ? <span className={completion ? 'pill positive' : 'pill'}>{completion ? 'Completed' : 'Pending'}</span> : <span className="row-result">{completion ? score(completion.checks) + '/8' : <><Clock3 size={14} />{revision.limit} min</>}</span>}
     <ArrowUpRight size={15} className="row-arrow" />
   </button>
 }

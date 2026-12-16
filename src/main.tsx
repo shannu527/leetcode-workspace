@@ -6,6 +6,7 @@ import {
   Settings as SettingsIcon, Sun, X, Zap,
 } from 'lucide-react'
 import { Analytics, Dashboard, DayPanel } from './dashboard'
+import type { DateSpan } from './review-range'
 import { authorize, loadIdentity, type Session } from './google'
 import {
   activeRevisions, eligible, emptyTracker, type Completion, type Draft, type Registration, type Revision,
@@ -51,6 +52,7 @@ function App() {
   const [collapsed, setCollapsed] = useState(false)
   const [mobileNav, setMobileNav] = useState(false)
   const [date, setDate] = useState(todayAt)
+  const [reviewRange, setReviewRange] = useState<DateSpan>()
   const [start, setStart] = useState(() => weekStart(todayAt()))
   const [selected, setSelected] = useState<string>()
   const [draft, setDraft] = useState<Draft>(() => freshDraft())
@@ -149,7 +151,7 @@ function App() {
     return () => { alive = false; window.clearInterval(id); window.removeEventListener('focus', refresh) }
   }, [repository, workbook, online, permission])
   function setReviewDate(value: string) { if (dateValid(value)) { setDate(value); setStart(weekStart(value)) } }
-  function selectWeek(value: string) { setStart(value); setDate(value === weekStart(todayAt()) ? todayAt() : value) }
+  function selectWeek(value: string) { setReviewRange(undefined); setStart(value); setDate(value === weekStart(todayAt()) ? todayAt() : value) }
   function leaveDraft() { return !dirty || window.confirm('Discard the unsaved revision draft?') }
   function resetDraft(value = freshDraft()) { setDraft(value); setDirty(false); attempt.current = '' }
   function go(destination: Destination) {
@@ -226,7 +228,7 @@ function App() {
   }
   function disconnect() {
     if (!leaveDraft()) return
-    setWorkbook(''); setTracker(emptyTracker); setSession(undefined); setChoices([]); setNeedsCreate(false)
+    setWorkbook(''); setTracker(emptyTracker); setReviewRange(undefined); setSession(undefined); setChoices([]); setNeedsCreate(false)
     resetDraft(); setSelected(undefined); setPage('Overview'); setMessage(undefined)
   }
   function save(next: boolean) {
@@ -311,7 +313,7 @@ function App() {
         }}>Reload to update</button></Notice>}
         {busy && !workbook && <div className="skeleton" role="status" aria-label="Connecting to Google Sheets" />}
         {page !== 'Overview' && page !== 'Settings' && connectCard}
-        {page === 'Overview' && <Dashboard tracker={tracker} start={start} selectWeek={selectWeek} date={date} selectDate={setReviewDate} open={open}
+        {page === 'Overview' && <Dashboard tracker={tracker} start={start} selectWeek={selectWeek} date={date} selectDate={setReviewDate} range={reviewRange} selectRange={setReviewRange} open={open}
           recall={() => go('Quick Revision')} add={() => go('New Problems')} plan={() => go('Weekly Planning')} connect={connectCard} />}
         {page === 'Today’s Revisions' && <>
           <div className="page-heading"><div><h1>Today’s revisions</h1><p>Review overdue work first and plan within your 60-minute budget.</p></div><button className="button primary" onClick={() => go('Quick Revision')}>Start revision <ArrowRight size={16} /></button></div>

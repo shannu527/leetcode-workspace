@@ -1,0 +1,124 @@
+# LeetCode Workspace user and planning guide
+
+**Reference version:** Modern Slate V5.1 with Overview date-range review  
+**Calendar:** America/Los_Angeles (Pacific time)
+
+Keep this guide in your ongoing ChatGPT planning conversation. Share the guide once, then send a fresh handoff each week. The guide explains how the app works. The handoff supplies your current results and outstanding work. [Open LeetCode Workspace](https://shannu527.github.io/leetcode-workspace/)
+
+## 1. Set up and reconnect
+
+1. Click **Connect Google** and use the Google account you configured for the app.
+2. On first use, click **Create tracker**. The app creates a private Google Sheet named **LeetCode Workspace | Modern Slate**. Use **Settings → Open Google Sheet** to find it later.
+3. In **Weekly Planning**, paste the approved Week 1 JSON into **Approved plan JSON** or choose the private JSON file. Click **Review plan**, check the dates and totals, then click **Approve and import**. Check the revision count, total minutes, and Sunday mock against your approved plan.
+4. Return to **Overview**. Use the week dropdown if the dashboard is showing a different week.
+
+Google permission lets the app find the tracker in Drive and read and write it in Sheets. It does not provide Gmail inbox access. Google authorization is held in memory for the current tab, so a reload, new tab, or expired session can require **Connect Google** again. Reconnect with the same account to reopen your existing tracker. A green Google Sheets indicator shows the connection is active.
+
+## 2. Use the app each day
+
+1. Open **Overview → Start revision** or select a problem under **Today’s Revisions**. Overdue regular work comes first. If due work is done and time remains, the queue can offer the next eligible scheduled regular revision.
+2. Before attempting the problem, **predict your recall score from 0 to 8**. Recall the solution from memory, then use these checkboxes to assess what you recalled correctly.
+
+   | Checkbox | Checkpoint | Drill index for plan JSON |
+   |---|---|---|
+   | C1 | Brute Force | 0 |
+   | C2 | Brute Force Complexity | 1 |
+   | C3 | Bottleneck | 2 |
+   | C4 | Optimized Approach | 3 |
+   | C5 | Algorithm Logic | 4 |
+   | C6 | Correctness | 5 |
+   | C7 | Optimized Complexity | 6 |
+   | C8 | Edge Cases | 7 |
+
+3. Answer the five permanent interview follow-ups from your external notes. Tick **Q1–Q5** for the ones you recalled correctly. The app tracks the results and leaves the question text in your external notes. If you looked at the answer, click **Record answer viewed**. Revisit it on another day.
+4. Enter **Minutes taken**, your **Actual revision date**, and **Revision notes**. Include a short recall trigger and a brief explanation for each miss. If you finish a Monday problem on Tuesday, enter Tuesday. The app preserves Monday as the scheduled date.
+5. Click **Save revision** to review the completed record or **Save & next pending** to continue. Wait for the confirmation that it saved to Google Sheets. The app calculates actual recall, follow-up score, prediction gap (predicted minus actual), early/on-time/late status, and time-limit violations. A saved 0/8 counts as completed.
+
+**Example:** You revise an overdue problem on Tuesday. You predicted 6/8, recalled 5/8 checkpoints and 3/5 follow-ups, and took 13 minutes. Save Tuesday as the actual date and note the missed items. The app shows a prediction gap of +1. For a Medium problem, 13 minutes is within its 15-minute threshold. Use your own results when logging.
+
+**New problems:** Use **New Problems** after solving a problem and documenting its five permanent follow-ups. Search by title, select the numbered catalog match, enter the solved date, and register it. The app checks existing records for duplicates. If the title is missing, add verified catalog metadata in **Settings**. New problem-solving time is separate from the revision budget.
+
+## 3. Review a date range in Overview
+
+1. In **Overview → Daily review**, click **Date range**.
+2. Click the first date, hover over dates to preview the highlighted span, then click the last date. On a touch screen, tap both dates. With the keyboard, select the first date, use arrow keys to preview, then press Enter to select the last date. Use the calendar arrows to span months.
+3. The **Date range review** lists each matching record by day with **Completed**, **Pending**, or **Newly solved**. Both endpoints are included. Scheduled revisions, completions on their actual dates, and newly solved registrations can all match the range. A carried revision appears once and shows its current status.
+4. Click a revision to open its details. Use **Change dates** to select a new span or **Clear range** to return to the daily review. The cards at the top still summarize the selected week.
+
+Selecting the 14th through the 21st includes both dates and can show records from two approved weeks. This is a review tool. The weekly handoff still includes your full history and outstanding work.
+
+## 4. Follow the weekly rules
+
+- A week runs **Monday through Sunday**. Budget **60 minutes per day and 420 minutes per week** for revisions, including the mock and any drill.
+- Regular revision thresholds are **10 minutes for Easy**, **15 for Medium**, and **20 for Hard**. Prioritize outstanding work and preserve original scheduled dates. If the budget runs out, leave unfinished items pending so the planner can carry them forward.
+- **Sunday** has one mock on a previously solved problem. Prefer an eligible problem revised least recently. Spend **45 minutes live coding and 15 minutes evaluating recall and follow-ups**. Log the mock through the normal form on its scheduled Sunday. Regular revisions are excluded from Sunday.
+- **From Week 2**, when completed assessments show checkpoint misses, schedule one **10-minute drill** for the weakest checkpoint on a day with room. The handoff can propose Monday. Move it within the week if needed to fit the budget. Mark the drill complete in **Weekly Planning**. It counts toward time and leaves the problem’s revision streak and interval intact.
+
+### How the app recommends a revisit
+
+Recommendations use the **actual revision date**. Planning can choose how to place candidates within budget. The app uses these defaults for recommendations.
+
+| Result | Default next recommendation |
+|---|---|
+| Newly solved, awaiting first revision | 2 days after the solved date |
+| Recall 0–5/8 | 2 days |
+| Recall 6–7/8, fewer than four correct follow-ups, or answer viewed | 3 days, or 2 days if recall was 0–5/8 |
+| Time limit exceeded with otherwise successful recall | 7 days |
+| First successful recall | 14 days |
+| Second or later consecutive successful recall | 30 days |
+
+Success requires **8/8 checkpoints, at least 4/5 follow-ups, within the time limit, and no answer viewing**. An unsuccessful attempt resets the streak. Use the shortest applicable interval. Preserve the 30-day cap on consecutive successes unless the owner approves a change.
+
+## 5. Exchange the weekly files
+
+| Direction | What to send | Where |
+|---|---|---|
+| **Website → ChatGPT** | A fresh handoff after your last session of the week | **Weekly Planning → Copy handoff**, then paste it into your planning chat. **Download JSON** is an alternative if you prefer to attach a file. |
+| **ChatGPT → Website** | Only the approved next-week schedule JSON | **Weekly Planning → Approved plan JSON**, or **Choose JSON file**. Click **Review plan → Approve and import**. |
+
+The handoff includes historical plans and completed results, outstanding revisions, checkpoint and follow-up hit rates, prediction gaps, time efficiency, newly registered problems, retention recommendations, early retry candidates, and proposed mock and drill details. It can contain your private revision notes. Share it in your private planning conversation. Your workbook already contains the saved data, so the handoff is the weekly input for planning.
+
+### Instructions to paste into the planning chat
+
+> Use this guide and my latest weekly handoff to propose the next week. Start from the latest approved week. Use only real records from the handoff and keep uncompleted attempts pending. Prioritize unfinished revisions and include their original carry IDs when rescheduling them. Use actual revision dates and the listed retention recommendations. Schedule newly solved problems based on their first-revision recommendations. Keep daily allocation at or below 60 minutes, including a 10-minute weakest-checkpoint drill when required. Reserve Sunday for exactly one 60-minute mock on an eligible previously solved problem. Show me a day-by-day table with minutes and carry-forwards for approval. After I approve it, return only valid JSON in the import format below.
+
+### Approved plan JSON format
+
+Use dates in `YYYY-MM-DD` format. This example is illustrative. For a real import, use numbers, dates, and carry IDs from your tracker.
+
+```json
+{
+  "start": "2028-06-19",
+  "revisions": [
+    {"date": "2028-06-19", "number": 1, "carryId": "2028-06-12:1"},
+    {"date": "2028-06-25", "number": 20, "mock": true}
+  ],
+  "drill": {"date": "2028-06-20", "checkpoint": 0}
+}
+```
+
+- `start` must be a Monday after the latest approved week. Every revision needs a date within that week and a known problem number. Each problem may appear once in that week.
+- Set `mock: true` on exactly one Sunday record. A problem with an outstanding regular revision cannot be the mock. For later weeks, use problems that have been tracked historically or registered as newly solved.
+- For a carried regular revision, copy the exact `carryId` from its outstanding record. The app preserves the original scheduled date and marks the historical row as carried. Leave `carryId` out for a new scheduled attempt.
+- Include `drill` from Week 2 when completed revisions show checkpoint misses. Use the weakest checkpoint’s **zero-based index** from the table above. Schedule it Monday through Saturday and leave 10 minutes for it within that day’s budget. Omit it in Week 1 or when there are no checkpoint misses.
+- Review the preview before approving. An approved import creates a new weekly tab and preserves prior tabs.
+
+## 6. Screen reference
+
+| Screen | Purpose |
+|---|---|
+| **Overview** | View planned, completed and pending work, revision minutes, average scores, newly solved and unique tracked problems, and the Sunday mock. Select a week, a single day, or an inclusive date range. |
+| **Today’s Revisions** | Open due or overdue problems, see completed work and registered problems for the review date, and check time remaining. |
+| **Quick Revision** | Record one recall attempt and its five follow-up results. |
+| **New Problems** | Register a solved problem using a verified title and solved date. |
+| **Performance Analytics** | Review checkpoint and follow-up hit rates, prediction gaps, time efficiency, and historical trends. Averages use completed attempts. **N/A** means there is insufficient data. |
+| **Revision History** | Filter approved records by week and view pending, completed, and carried revisions. |
+| **Weekly Planning** | Export results, review recommendations, import and approve a schedule, or mark a checkpoint drill complete. |
+| **Settings** | Open the tracker, sync or disconnect Google, switch Day, Night or System appearance, and import privately verified catalog entries. An import replaces the private extension while retaining the bundled catalog. |
+
+## 7. Troubleshooting and future changes
+
+- **Blank Overview after connecting:** Check the week selector and whether the plan was approved in **Weekly Planning**. A reviewed preview still needs **Approve and import**.
+- **Disconnected or offline:** Keep the tab open if it has an unsaved attempt. Reconnect with the same account, sync, and check the entry before retrying a save. The installed app can open its public shell offline. Tracker access and confirmed saves require a connection.
+- **Plan rejected:** Check the Monday start, Sunday mock, duplicate problem numbers, current carry IDs, and each day’s budget. For Week 2 onward, check that any required drill uses the weakest checkpoint’s index and fits the budget.
+- **Requesting changes:** Describe the screen, what you did, what happened, and the behavior you expect. After a feature or rule changes, update this guide along with the app and share the updated guide with the planning chat.

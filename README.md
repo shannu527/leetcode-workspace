@@ -29,4 +29,4 @@ npm run test:e2e
 
 The app uses `/leetcode-workspace/` locally and on GitHub Pages. The development server uses port 5173. Playwright starts the development server and a production preview on port 4173, so stop those ports before running the test suite. To use a preinstalled Chromium binary, set `PLAYWRIGHT_CHROMIUM_EXECUTABLE`. Browser tests mock Google’s endpoints and identity client and write to in-memory fixtures.
 
-See [Google OAuth and deployment](docs/deployment.md), [architecture and plan format](docs/architecture.md), [catalog source and maintenance](docs/catalog.md), and the [acceptance report](docs/acceptance.md).
+See the [user and planning guide](docs/planning-guide.md), [Google OAuth and deployment](docs/deployment.md), [architecture and plan format](docs/architecture.md), [catalog source and maintenance](docs/catalog.md), and the [acceptance report](docs/acceptance.md).
