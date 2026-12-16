@@ -8,7 +8,7 @@ import {
 const DRIVE = 'https://www.googleapis.com/drive/v3'
 const SHEETS = 'https://sheets.googleapis.com/v4/spreadsheets'
 const MIME = 'application/vnd.google-apps.spreadsheet'
-const NAME = 'LeetCode Workspace | Modern Slate'
+const NAME = 'LeetCode Workspace'
 const TAG = 'modernSlateTracker'
 const VERSION = '1'
 const META = 'id,name,mimeType,shared,ownedByMe,trashed,appProperties'
@@ -66,7 +66,7 @@ export class TrackerPrivacyError extends Error {}
 
 function assertPrivate(file: GoogleFile) {
   if (!file.ownedByMe || file.shared || file.trashed || file.mimeType !== MIME || file.appProperties?.[TAG] !== VERSION) {
-    throw new TrackerPrivacyError('Choose an owned, private Modern Slate tracker. Remove file sharing in Google Drive before reconnecting.')
+    throw new TrackerPrivacyError('Choose an owned, private LeetCode Workspace tracker. Remove file sharing in Google Drive before reconnecting.')
   }
 }
 

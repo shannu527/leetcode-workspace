@@ -1,10 +1,13 @@
 import type { ReactNode } from 'react'
 import { ArrowUpRight, CalendarDays, Check, Clock3, CircleAlert, Inbox, Plus } from 'lucide-react'
-import { type Completion, type Revision, dateLabel, score, timing } from './model'
+import { type Completion, type Difficulty, type Revision, dateLabel, score, timing } from './model'
 
-export type Destination = 'Overview' | "Today’s Revisions" | 'Quick Revision' | 'New Problems' | 'Performance Analytics' | 'Revision History' | 'Weekly Planning' | 'Settings'
+export type Destination = 'Overview' | "Today’s Revisions" | 'Quick Revision' | 'New Problems' | 'Daily Activity' | 'Performance Analytics' | 'Revision History' | 'Weekly Planning' | 'Settings'
 export const format = (value: number | null, digits = 1) => value === null ? 'N/A' : Number(value.toFixed(digits)).toString()
 export const percent = (value: number | null) => value === null ? 'N/A' : Math.round(value * 100) + '%'
+export function DifficultyLabel({ difficulty }: { difficulty: Difficulty }) {
+  return <span className={'pill difficulty ' + difficulty.toLowerCase()}>{difficulty}</span>
+}
 export function Empty({ title, detail, action }: { title: string; detail?: string; action?: ReactNode }) {
   return <div className="empty"><span className="empty-icon"><Inbox size={21} /></span><strong>{title}</strong>{detail && <p>{detail}</p>}{action}</div>
 }

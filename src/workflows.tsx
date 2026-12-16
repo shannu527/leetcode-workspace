@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { ChangeEvent, KeyboardEvent, SetStateAction } from 'react'
 import { ArrowRight, Check, ChevronLeft, Clipboard, Clock3, Download, ExternalLink, FileUp, Info, ListChecks, Mic, Save, Search, Square, Video, X } from 'lucide-react'
 import { combinedCatalog, searchCatalog } from './catalog'
@@ -7,7 +7,7 @@ import {
   activeRevisions, addDays, aggregate, CHECKPOINTS, dateLabel, dateRange, dateValid, daysOf, emptyRecallNotes, FOLLOW_UPS, hasRecallNotes, isSlow, RECALL_NOTE_LIMIT,
   mockCandidate, pending, recallPoint, recommendations, score, todayAt, tracked, validatePlan, weakest,
 } from './model'
-import { CompletionStatus, Empty, format, Notice, RevisionRow, Section } from './ui'
+import { CompletionStatus, DifficultyLabel, Empty, format, Notice, RevisionRow, Section } from './ui'
 import { useDictation } from './dictation'
 
 export function freshDraft(date = todayAt()): Draft {
@@ -32,12 +32,14 @@ export function Recall({
   const notes = value.recallNotes ?? emptyRecallNotes()
   const checkpointLabels = CHECKPOINTS.map((label, i) => 'C' + (i + 1) + '. ' + label)
   const reviewNotes = draft.review?.notes ?? review?.notes ?? emptyRecallNotes()
-  const [noteTab, setNoteTab] = useState<'recall' | 'review'>('recall')
   const voice = useDictation()
-  function switchTab(tab: 'recall' | 'review') {
-    if (tab !== noteTab) voice.stop()
-    setNoteTab(tab)
-  }
+  const focusReview = useRef(false)
+  const firstReviewNote = useRef<HTMLTextAreaElement>(null)
+  useEffect(() => {
+    if (!completion || busy || !focusReview.current) return
+    focusReview.current = false
+    firstReviewNote.current?.focus()
+  }, [completion, busy])
   const [copyStatus, setCopyStatus] = useState<{ id: string; message: string }>()
   async function copyRecall() {
     const lines = (kind: 'checks' | 'followups', labels: readonly string[], values: string[]) =>
@@ -74,7 +76,7 @@ export function Recall({
     }
     return <>
       <div className="recall-note-entry">
-        <textarea rows={rows} aria-label={label} placeholder={field === 'general' ? 'Additional observations' : field.startsWith('review') ? 'Correction or missed point' : 'Recall note'}
+        <textarea id={field} ref={field === 'review-C1' ? firstReviewNote : undefined} rows={rows} aria-label={label} placeholder={field === 'general' ? 'Additional observations' : field.startsWith('review') ? completion ? 'Correction or missed point' : 'Available after saving' : 'Recall note'}
           maxLength={maxLength} disabled={disabled} value={note}
           onChange={event => { const text = event.target.value; update(() => text) }} />
         {voice.available && <button type="button" className="dictation-button"
@@ -106,7 +108,7 @@ export function Recall({
     const partial = value.partial?.includes(point) ?? false
     const correct = value[kind][i] && !partial
     const missed = completion ? !value[kind][i] : (draft.markedMisses?.includes(point) ?? false)
-    const state = partial ? ' partial' : missed ? ' missed' : completion ? ' correct' : ''
+    const state = partial ? ' partial' : missed ? ' missed' : correct ? ' correct' : ''
     const noteKind = kind === 'checks' ? 'checkpoints' : 'followups'
     const note = notes[noteKind][i]
     const disabled = locked || value.predicted === null
@@ -130,6 +132,20 @@ export function Recall({
         return { ...current, recallNotes: { ...previous, [noteKind]: updated } }
       })
     }
+    function updateReview(update: (previous: string) => string) {
+      const attempt = crypto.randomUUID()
+      change(current => {
+        const previous = current.review?.notes ?? review?.notes ?? emptyRecallNotes()
+        return {
+          ...current,
+          review: {
+            baseVersion: current.review?.baseVersion ?? review?.version ?? '',
+            attempt: current.review?.attempt ?? attempt,
+            notes: { ...previous, [noteKind]: previous[noteKind].map((item, index) => index === i ? update(item) : item) },
+          },
+        }
+      })
+    }
     return <div key={point} className="recall-item">
       <div className={'check-option' + state}>
         <label>
@@ -150,48 +166,27 @@ export function Recall({
           </button>
         </>}
       </div>
-      {completion ? note && <p className="point-note-saved">{note}</p>
-        : noteEditor('recall-' + point, label + ' recall note', note, disabled, updateNote)}
+      <div className="point-notes">
+        <div className="point-note">
+          {completion ? <><span className="note-label">Recall note</span><p className="point-note-saved">{note || '—'}</p></>
+            : <><label className="note-label" htmlFor={'recall-' + point}>Recall note</label>
+              {noteEditor('recall-' + point, label + ' recall note', note, disabled, updateNote)}</>}
+        </div>
+        <div className="point-note">
+          <label className="note-label" htmlFor={'review-' + point}>Review note</label>
+          {noteEditor('review-' + point, label + ' review note', reviewNotes[noteKind][i], !completion || busy, updateReview)}
+        </div>
+      </div>
     </div>
   })
 
-  function reviewItems(kind: 'checks' | 'followups', labels: readonly string[]) {
-    const noteKind = kind === 'checks' ? 'checkpoints' : 'followups'
-    return labels.map((label, index) => {
-      const point = recallPoint(kind, index)
-      const partial = completion?.partial?.includes(point) ?? false
-      const correct = completion?.[kind][index] ?? false
-      const recalled = notes[noteKind][index]
-      function updateReview(update: (previous: string) => string) {
-        const attempt = crypto.randomUUID()
-        change(current => {
-          const previous = current.review?.notes ?? review?.notes ?? emptyRecallNotes()
-          return {
-            ...current,
-            review: {
-              baseVersion: current.review?.baseVersion ?? review?.version ?? '',
-              attempt: current.review?.attempt ?? attempt,
-              notes: { ...previous, [noteKind]: previous[noteKind].map((item, i) => i === index ? update(item) : item) },
-            },
-          }
-        })
-      }
-      return <div key={point} className="recall-item">
-        <div className={'check-option review-point ' + (partial ? 'partial' : correct ? 'correct' : 'missed')}>
-          <span>{label}</span>{assessmentResult(correct && !partial, partial)}
-        </div>
-        {recalled && <details className="original-note"><summary>Original recall</summary><p className="point-note-saved">{recalled}</p></details>}
-        {noteEditor('review-' + point, label + ' review note', reviewNotes[noteKind][index], busy, updateReview)}
-      </div>
-    })
-  }
   return <>
     <button className="back-link" onClick={back}><ChevronLeft size={17} /> Today’s revisions</button>
-    <div className="page-heading recall-heading"><div><h1>Quick revision</h1><p>{total > 0 && index >= 0 ? 'Revision ' + (index + 1) + ' of ' + total : 'Active recall and follow-up assessment'}</p></div></div>
+    <div className="page-heading recall-heading"><div><h1>Quick Revision</h1><p>{total > 0 && index >= 0 ? 'Revision ' + (index + 1) + ' of ' + total : 'Active recall and follow-up assessment'}</p></div></div>
     <form onSubmit={event => {
       event.preventDefault()
       if (voice.state) return
-      if (noteTab === 'review') saveReview()
+      if (completion) saveReview()
       else save(false)
     }} className="recall-form">
       <div className={'panel problem-heading ' + (revision.type === 'Mock' ? 'mock-card' : '')}>
@@ -201,93 +196,65 @@ export function Recall({
           {revision.slot !== revision.date && <p>Carried to {dateLabel(revision.slot)}</p>}</div>
         <CompletionStatus revision={revision} completion={completion} />
       </div>
-      <div className="note-tabs" role="tablist" aria-label="Note views" onKeyDown={event => {
-        if (!['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(event.key)) return
-        event.preventDefault()
-        const target = event.key === 'Home' ? 'recall' : event.key === 'End' ? 'review' : noteTab === 'recall' ? 'review' : 'recall'
-        switchTab(target)
-        event.currentTarget.querySelector<HTMLButtonElement>('#' + target + '-tab')?.focus()
-      }}>
-        {(['recall', 'review'] as const).map(tab => <button key={tab} id={tab + '-tab'} type="button" role="tab"
-          aria-selected={noteTab === tab} aria-controls={tab + '-notes-panel'} tabIndex={noteTab === tab ? 0 : -1}
-          onClick={() => switchTab(tab)}>{tab === 'recall' ? 'Recall notes' : 'Review notes'}</button>)}
+      <Section title="Predicted recall" className="prediction-panel">
+        <fieldset className="prediction" disabled={locked} aria-label="Predicted recall score">
+          {Array.from({ length: 9 }, (_, i) => <label key={i}><input type="radio" name="predicted" value={i} checked={value.predicted === i} onChange={() => change({ ...draft, predicted: i })} /><span>{i}</span></label>)}
+        </fieldset>
+      </Section>
+      <div className="recall-assessment">
+        <Section title="Recall checkpoints" action={<span className="pill">{score(value.checks)} / 8</span>}>
+          <div className="check-list">{assessment('checks', checkpointLabels)}</div>
+        </Section>
+        <Section title="Permanent follow-ups" action={<span className="pill">{score(value.followups)} / 5</span>}>
+          <div className="check-list">{assessment('followups', FOLLOW_UPS)}</div>
+        </Section>
       </div>
-      <div id="recall-notes-panel" role="tabpanel" aria-labelledby="recall-tab" hidden={noteTab !== 'recall'} className="recall-form">
-        {noteTab === 'recall' && <>
-          <Section title="Predicted recall" detail="Before starting, how many checkpoints do you expect to recall?">
-            <fieldset className="prediction" disabled={locked} aria-label="Predicted recall score">
-              {Array.from({ length: 9 }, (_, i) => <label key={i}><input type="radio" name="predicted" value={i} checked={value.predicted === i} onChange={() => change({ ...draft, predicted: i })} /><span>{i}</span></label>)}
-            </fieldset>
-          </Section>
-          <div className="two-col recall-assessment">
-            <Section title="Recall checkpoints" action={<span className="pill">{score(value.checks)} / 8</span>}>
-              <div className="check-list">{assessment('checks', checkpointLabels)}</div>
-            </Section>
-            <Section title="Permanent follow-ups" action={<span className="pill">{score(value.followups)} / 5</span>}>
-              <div className="check-list">{assessment('followups', FOLLOW_UPS)}</div>
-            </Section>
+      <Section title="Revision details">
+        <div className="form-grid">
+          <label>Minutes taken<input required type="number" min="1" max="1440" value={value.minutes ?? ''} disabled={locked}
+            onChange={event => change({ ...draft, minutes: event.target.value ? event.target.valueAsNumber : null })} /></label>
+          <label>Actual revision date<input required type="date" max={todayAt()} value={value.actualDate} disabled={locked}
+            onChange={event => change({ ...draft, actualDate: event.target.value })} /></label>
+          <div className="wide">
+            <label className="revision-notes-label" htmlFor="general">Revision notes</label>
+            {noteEditor('general', 'Revision notes', value.notes, locked,
+              update => change(current => ({ ...current, notes: update(current.notes) })), 5000, 4)}
           </div>
-          <Section title="Revision details">
-            <div className="form-grid">
-              <label>Minutes taken<input required type="number" min="1" max="1440" value={value.minutes ?? ''} disabled={locked}
-                onChange={event => change({ ...draft, minutes: event.target.value ? event.target.valueAsNumber : null })} /></label>
-              <label>Actual revision date<input required type="date" max={todayAt()} value={value.actualDate} disabled={locked}
-                onChange={event => change({ ...draft, actualDate: event.target.value })} /></label>
-              <div className="wide">
-                <div className="revision-notes-label">Revision notes</div>
-                {noteEditor('general', 'Revision notes', value.notes, locked,
-                  update => change(current => ({ ...current, notes: update(current.notes) })), 5000, 4)}
-              </div>
-            </div>
-            {completion ? <div className="completion-details">
-              <span>Prediction gap <strong>{completion.predicted - score(completion.checks)}</strong></span>
-              <span>{isSlow(completion, revision) ? 'Time limit exceeded' : 'Within time limit'}</span>
-              {completion.peeked && <span>Answer viewed</span>}
-            </div> : <div className="recall-note">
-              <Info size={16} /><span>{draft.peeked ? 'Answer viewed. Revisit this problem on another day.' : 'If you viewed the answer externally, record it here before saving.'}</span>
-              <button type="button" className="button secondary compact" aria-pressed={draft.peeked} disabled={busy}
-                onClick={() => change({ ...draft, peeked: !draft.peeked })}>{draft.peeked ? 'Undo viewed status' : 'Record answer viewed'}</button>
-            </div>}
-          </Section>
-          {!completion && <div className="form-actions">
-            <button type="submit" className="button secondary" disabled={busy || !canSave || Boolean(voice.state)}><Save size={16} /> Save revision</button>
-            <button type="button" className="button secondary" disabled={busy || !canSave || Boolean(voice.state)} onClick={event => {
-              if (!event.currentTarget.form?.reportValidity()) return
-              void save(false).then(saved => { if (saved) switchTab('review') })
-            }}>Save &amp; review notes</button>
-            <button type="submit" className="button primary" disabled={busy || !canSave || Boolean(voice.state)} onClick={event => {
-              event.preventDefault()
-              if (event.currentTarget.form?.reportValidity()) save(true)
-            }}>Save &amp; next pending <ArrowRight size={16} /></button>
-          </div>}
-        </>}
-      </div>
-      <div id="review-notes-panel" role="tabpanel" aria-labelledby="review-tab" hidden={noteTab !== 'review'} className="recall-form">
-        {noteTab === 'review' && (completion ? <>
-          <div className="two-col">
-            <Section title="Review checkpoints">
-              <div className="check-list">{reviewItems('checks', checkpointLabels)}</div>
-            </Section>
-            <Section title="Review follow-ups">
-              <div className="check-list">{reviewItems('followups', FOLLOW_UPS)}</div>
-            </Section>
-          </div>
-          <div className="form-actions">
-            <button type="submit" className="button primary" disabled={busy || !canSave || !draft.review || Boolean(voice.state)}>
-              <Save size={16} /> Save review notes
-            </button>
-          </div>
-        </> : <Section title="Review after saving">
-          <button type="button" className="button secondary compact" onClick={() => switchTab('recall')}>Back to Recall notes</button>
-        </Section>)}
-      </div>
+        </div>
+        {completion ? <div className="completion-details">
+          <span>Prediction gap <strong>{completion.predicted - score(completion.checks)}</strong></span>
+          <span>{isSlow(completion, revision) ? 'Time limit exceeded' : 'Within time limit'}</span>
+          {completion.peeked && <span>Answer viewed</span>}
+        </div> : <div className="recall-note">
+          <Info size={16} /><span>{draft.peeked ? 'Answer viewed. Revisit this problem on another day.' : 'If you viewed the answer externally, record it here before saving.'}</span>
+          <button type="button" className="button secondary compact" aria-pressed={draft.peeked} disabled={busy}
+            onClick={() => change({ ...draft, peeked: !draft.peeked })}>{draft.peeked ? 'Undo viewed status' : 'Record answer viewed'}</button>
+        </div>}
+      </Section>
+      {!completion && <div className="form-actions">
+        <button type="submit" className="button secondary" disabled={busy || !canSave || Boolean(voice.state)}><Save size={16} /> Save revision</button>
+        <button type="button" className="button secondary" disabled={busy || !canSave || Boolean(voice.state)} onClick={event => {
+          if (!event.currentTarget.form?.reportValidity()) return
+          focusReview.current = true
+          void save(false).then(saved => { if (!saved) focusReview.current = false })
+        }}>Save &amp; review notes</button>
+        <button type="submit" className="button primary" disabled={busy || !canSave || Boolean(voice.state)} onClick={event => {
+          event.preventDefault()
+          if (event.currentTarget.form?.reportValidity()) save(true)
+        }}>Save &amp; next pending <ArrowRight size={16} /></button>
+      </div>}
+      {completion && <div className="form-actions">
+        <button type="submit" className="button primary" disabled={busy || !canSave || !draft.review || Boolean(voice.state)}>
+          <Save size={16} /> Save review notes
+        </button>
+      </div>}
       {(completion || hasRecallNotes(value.recallNotes)) && <div className="recall-copy">
         <button type="button" className="button secondary compact" onClick={() => void copyRecall()}>
           <Clipboard size={15} /> {completion ? 'Copy assessment report' : 'Copy recall for scoring'}
         </button>
         {copyStatus?.id === revision.id && <span className="helper" role="status">{copyStatus.message}</span>}
       </div>}
-      {!voice.available && (!completion || noteTab === 'review') && <p className="helper">
+      {!voice.available && <p className="helper">
         If your keyboard has a microphone, you can use it in any note field.
       </p>}
     </form>
@@ -324,8 +291,8 @@ export function NewProblems({ tracker, register, busy, canSave, report }: {
     if (event.key === 'Enter' && show && active >= 0) { event.preventDefault(); choose(results[active]) }
   }
   return <>
-    <div className="page-heading"><div><h1>New problems</h1><p>Register solved problems once their five permanent follow-ups are documented.</p></div></div>
-    <Section title="Register a solved problem" className="narrow">
+    <div className="page-heading"><div><h1>New Problems</h1><p>Register solved problems once their five permanent follow-ups are documented.</p></div></div>
+    <Section title="Register a solved problem" className="register-panel">
       <form className="form-grid" onSubmit={async event => {
         event.preventDefault()
         if (!chosen || duplicate || !dateValid(solved) || solved > todayAt()) { report('Select a verified catalog entry and a valid solved date.'); return }
@@ -346,16 +313,16 @@ export function NewProblems({ tracker, register, busy, canSave, report }: {
                 : <li role="option" aria-disabled="true" aria-selected="false">No verified matches. Extend the catalog in Settings.</li>}
             </ul>}
           </div>
-          {chosen && <small className="helper"><Check size={14} /> Problem #{chosen.number} selected</small>}
+          {chosen && <small className="catalog-selection"><Check size={16} /> #{chosen.number} {chosen.name}<DifficultyLabel difficulty={chosen.difficulty} /></small>}
         </div>
         <label className="wide">Solved date<input type="date" required max={todayAt()} value={solved} onChange={event => setSolved(event.target.value)} /></label>
         {duplicate && <div className="wide"><Notice kind="error">This problem is already in your workspace.</Notice></div>}
         <div className="wide"><button className="button primary" disabled={busy || !canSave || Boolean(duplicate) || !chosen}>Register problem <ArrowRight size={16} /></button></div>
       </form>
     </Section>
-    <Section title="Solved problem register">
+    <Section title="Solved problem register" className="record-list">
       {tracker.registrations.length ? [...tracker.registrations].sort((a, b) => b.solved.localeCompare(a.solved)).map(problem =>
-        <div className="stat-row" key={problem.number}><strong>#{problem.number} · {problem.name}</strong><span>{dateLabel(problem.solved)}</span></div>)
+        <div className="stat-row" key={problem.number}><strong>#{problem.number} · {problem.name}</strong><DifficultyLabel difficulty={problem.difficulty} /><time dateTime={problem.solved}>{dateLabel(problem.solved)}</time></div>)
         : <Empty title="No solved problems registered" />}
     </Section>
   </>
@@ -405,10 +372,10 @@ export function Planning({ tracker, busy, canSave, savePlan, openSheet, drill, r
     planFormat: { start: 'YYYY-MM-DD (Monday)', revisions: [{ date: 'YYYY-MM-DD', number: 0, mock: false, carryId: 'Use original id for a carried revision' }], drill: { date: 'YYYY-MM-DD (weekday)', checkpoint: 'Zero-based checkpoint index, omit for Week 1 or no misses' } },
   }
   return <>
-    <div className="page-heading"><div><h1>Weekly planning</h1><p>Review recommendations, share your handoff in ChatGPT, and import an approved plan.</p></div>
+    <div className="page-heading"><div><h1>Weekly Planning</h1><p>Review recommendations, share your handoff in ChatGPT, and import an approved plan.</p></div>
     {openSheet && <a className="button secondary" href={openSheet} target="_blank" rel="noreferrer">Open Google Sheet <ExternalLink size={15} /></a>}</div>
-    <div className="two-col">
-      <Section title="Planning handoff" detail="Includes private history and recommendations. Share with your own ChatGPT account.">
+    <div className="two-col planning-grid">
+      <Section title="Planning handoff" className="record-list" detail="Includes private history and recommendations. Share with your own ChatGPT account.">
         <div className="stat-row"><span>Outstanding revisions</span><strong>{due.length}</strong></div>
         <div className="stat-row"><span>Weakest checkpoint</span><strong>{weak === null ? 'N/A' : CHECKPOINTS[weak]}</strong></div>
         <div className="stat-row"><span>Average prediction gap</span><strong>{format(stats.gap)}</strong></div>
@@ -422,35 +389,35 @@ export function Planning({ tracker, busy, canSave, savePlan, openSheet, drill, r
           <button className="button secondary compact" disabled={!canSave} onClick={() => download(handoff, 'weekly-handoff.json')}><Download size={15} /> Download JSON</button>
         </div>
       </Section>
-      <Section title="Revision recommendations" detail="Based on actual revision dates and recall outcomes.">
-        {candidates.length ? candidates.map(p => <div key={p.number} className="stat-row"><span><strong>{p.name}</strong><small>{p.reason}</small></span><span>{dateLabel(p.date)}</span></div>)
-          : <Empty title="No unscheduled candidates" detail="Newly solved and completed problems will appear here when eligible." />}
+      <Section title="Import approved plan" detail="Review the plan before creating a weekly tab in your private tracker.">
+        <div className="form-grid">
+          <label className="wide">Approved plan JSON<textarea className="plan-json" value={raw} rows={5} spellCheck={false} placeholder={'{ "start": "YYYY-MM-DD", "revisions": [ … ] }'}
+            onChange={event => { setRaw(event.target.value); setPreview(undefined) }} /></label>
+          <label className="file-control"><FileUp size={16} /> Choose JSON file
+            <input type="file" accept=".json,application/json" onChange={async event => {
+              try { const data = await readFile(event); if (data !== undefined) { setRaw(JSON.stringify(data, null, 2)); setPreview(undefined) } }
+              catch { report('Choose a valid JSON plan file under 2 MB.', true) }
+            }} />
+          </label>
+          <div><button className="button secondary" disabled={busy || !canSave || !raw.trim()} onClick={() => {
+            try { setPreview(validatePlan(JSON.parse(raw), tracker, combinedCatalog(tracker.catalog))) }
+            catch (error) { setPreview(undefined); report(error instanceof Error ? error.message : 'Invalid plan.', true) }
+          }}>Review plan</button></div>
+        </div>
+        {preview && <div className="plan-preview">
+          <h3>{dateRange(preview.plan.start)}</h3>
+          <p>{preview.revisions.length} revisions · {preview.revisions.reduce((sum, r) => sum + r.limit, 0) + (preview.plan.drill ? 10 : 0)} planned minutes</p>
+          {daysOf(preview.plan.start).map(date => <div className="stat-row" key={date}><span>{dateLabel(date, { weekday: 'short', month: 'short', day: 'numeric' })}</span>
+            <span>{preview.revisions.filter(r => r.slot === date).map(r => r.name + (r.type === 'Mock' ? ' (mock)' : '')).join(', ') || '—'}{preview.plan.drill?.date === date ? ' · 10-minute drill' : ''}</span></div>)}
+          <button className="button primary" disabled={busy || !canSave} onClick={async () => {
+            if (await savePlan(preview.plan)) { setPreview(undefined); setRaw('') }
+          }}><Check size={16} /> Approve and import</button>
+        </div>}
       </Section>
     </div>
-    <Section title="Import approved plan" detail="Review the plan before creating a weekly tab in your private tracker.">
-      <div className="form-grid">
-        <label className="wide">Approved plan JSON<textarea value={raw} rows={5} spellCheck={false} placeholder={'{ "start": "YYYY-MM-DD", "revisions": [ … ] }'}
-          onChange={event => { setRaw(event.target.value); setPreview(undefined) }} /></label>
-        <label className="file-control"><FileUp size={16} /> Choose JSON file
-          <input type="file" accept=".json,application/json" onChange={async event => {
-            try { const data = await readFile(event); if (data !== undefined) { setRaw(JSON.stringify(data, null, 2)); setPreview(undefined) } }
-            catch { report('Choose a valid JSON plan file under 2 MB.', true) }
-          }} />
-        </label>
-        <div><button className="button secondary" disabled={busy || !canSave || !raw.trim()} onClick={() => {
-          try { setPreview(validatePlan(JSON.parse(raw), tracker, combinedCatalog(tracker.catalog))) }
-          catch (error) { setPreview(undefined); report(error instanceof Error ? error.message : 'Invalid plan.', true) }
-        }}>Review plan</button></div>
-      </div>
-      {preview && <div className="plan-preview">
-        <h3>{dateRange(preview.plan.start)}</h3>
-        <p>{preview.revisions.length} revisions · {preview.revisions.reduce((sum, r) => sum + r.limit, 0) + (preview.plan.drill ? 10 : 0)} planned minutes</p>
-        {daysOf(preview.plan.start).map(date => <div className="stat-row" key={date}><span>{dateLabel(date, { weekday: 'short', month: 'short', day: 'numeric' })}</span>
-          <span>{preview.revisions.filter(r => r.slot === date).map(r => r.name + (r.type === 'Mock' ? ' (mock)' : '')).join(', ') || '—'}{preview.plan.drill?.date === date ? ' · 10-minute drill' : ''}</span></div>)}
-        <button className="button primary" disabled={busy || !canSave} onClick={async () => {
-          if (await savePlan(preview.plan)) { setPreview(undefined); setRaw('') }
-        }}><Check size={16} /> Approve and import</button>
-      </div>}
+    <Section title="Revision recommendations" detail="Based on actual revision dates and recall outcomes.">
+      {candidates.length ? candidates.map(p => <div key={p.number} className="stat-row"><span><strong>{p.name}</strong><small>{p.reason}</small></span><span>{dateLabel(p.date)}</span></div>)
+        : <Empty title="No unscheduled candidates" detail="Newly solved and completed problems will appear here when eligible." />}
     </Section>
     {tracker.weeks.some(w => w.drill) && <Section title="Checkpoint drills">
       {tracker.weeks.filter(w => w.drill).map(w => <div className="stat-row" key={w.start}><span>{w.title} · {CHECKPOINTS[w.drill!.checkpoint]}<small>{dateLabel(w.drill!.date)} · 10 min</small></span>
@@ -462,14 +429,14 @@ export function Planning({ tracker, busy, canSave, savePlan, openSheet, drill, r
 export function History({ tracker, open }: { tracker: Tracker; open: (revision: Revision) => void }) {
   const [filter, setFilter] = useState('')
   return <>
-    <div className="page-heading"><div><h1>Revision history</h1><p>Review completed, pending and carried revisions by week.</p></div>
+    <div className="page-heading"><div><h1>Revision History</h1><p>Review completed, pending and carried revisions by week.</p></div>
       <select aria-label="Filter history by week" value={filter} onChange={event => setFilter(event.target.value)}>
         <option value="">All weeks</option>{tracker.weeks.map(w => <option key={w.start} value={w.start}>{w.title}</option>)}
       </select>
     </div>
-    {tracker.weeks.length ? [...tracker.weeks].reverse().filter(w => !filter || w.start === filter).map(w => <Section key={w.start} title={w.title} detail={dateRange(w.start)}>
+    {tracker.weeks.length ? [...tracker.weeks].reverse().filter(w => !filter || w.start === filter).map(w => <Section key={w.start} title={w.title} detail={dateRange(w.start)} className="record-list">
       {w.revisions.map(revision => revision.carriedTo ? <div className="stat-row" key={revision.id}><span>#{revision.number} · {revision.name}</span><span>Carried to {dateLabel(revision.carriedTo)}</span></div>
-        : <RevisionRow key={revision.id} revision={revision} completion={tracker.completions[revision.id]} open={() => open(revision)} />)}
+        : <RevisionRow key={revision.id} revision={revision} completion={tracker.completions[revision.id]} open={() => open(revision)} showStatus />)}
     </Section>) : <Section title="Weekly records"><Empty title="No revision history" detail="Approved plans and assessments are stored by week." /></Section>}
   </>
 }

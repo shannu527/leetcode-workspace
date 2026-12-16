@@ -1,18 +1,18 @@
 import type { ReactNode } from 'react'
-import { Activity, ArrowRight, CalendarCheck, CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, CircleDashed, Clock3, Layers3, ListChecks, PlusCircle, Target, Video } from 'lucide-react'
+import { Activity, ArrowRight, CalendarCheck, CalendarDays, Check, CheckCircle2, ChevronLeft, ChevronRight, CircleDashed, Clock3, Layers3, ListChecks, PlusCircle, Target, Video } from 'lucide-react'
 import { Bar, BarChart, CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import {
   type Tracker, type Revision, activeRevisions, addDays, aggregate, CHECKPOINTS,
   completedIn, dateLabel, dateRange, daysOf, minutesUsed, pending, todayAt, tracked, weekStart,
 } from './model'
-import { Empty, Section, RevisionRow, addAction, format, percent } from './ui'
+import { DifficultyLabel, Empty, Section, RevisionRow, addAction, format, percent } from './ui'
 import { ReviewDatePicker, RangeReview, spanLabel } from './range-review'
 import type { DateSpan } from './review-range'
 
 type DashboardProps = {
   tracker: Tracker; start: string; selectWeek: (start: string) => void; date: string; selectDate: (date: string) => void
   range?: DateSpan; selectRange: (range?: DateSpan) => void
-  open: (revision: Revision) => void; recall: () => void; add: () => void; plan: () => void; connect?: ReactNode
+  open: (revision: Revision) => void; recall: () => void; add: () => void; plan: () => void; activity: () => void; connect?: ReactNode
 }
 const chartStyle = { background: 'var(--surface)', color: 'var(--ink)', borderColor: 'var(--border)', borderRadius: 10 }
 function Metric({ icon, title, value, detail, accent }: { icon: ReactNode; title: string; value: ReactNode; detail: string; accent?: boolean }) {
@@ -21,7 +21,7 @@ function Metric({ icon, title, value, detail, accent }: { icon: ReactNode; title
 function Progress({ value, max = 60 }: { value: number; max?: number }) {
   return <div className="progress" role="progressbar" aria-label="Revision minutes" aria-valuemin={0} aria-valuemax={max} aria-valuenow={Math.min(max, value)}><span style={{ width: Math.min(100, value / max * 100) + '%' }} /></div>
 }
-export function Dashboard({ tracker, start, selectWeek, date, selectDate, range, selectRange, open, recall, add, plan, connect }: DashboardProps) {
+export function Dashboard({ tracker, start, selectWeek, date, selectDate, range, selectRange, open, recall, add, plan, activity, connect }: DashboardProps) {
   const current = weekStart(todayAt())
   const end = addDays(start, 6)
   const week = tracker.weeks.find(item => item.start === start)
@@ -37,9 +37,12 @@ export function Dashboard({ tracker, start, selectWeek, date, selectDate, range,
   const index = choices.indexOf(start)
 
   return <>
-    <div className="page-heading"><div><h1>Weekly overview</h1><p>See what’s due and how your recall is improving.</p></div><button className="button primary" onClick={recall}><CalendarCheck size={17} /> Start revision <ArrowRight size={16} /></button></div>
+    <div className="page-heading"><h1>Weekly overview</h1><div className="form-actions">
+      <button className="button secondary" onClick={activity}><Activity size={16} /> Daily Activity</button>
+      <button className="button primary" onClick={recall}><CalendarCheck size={17} /> Start revision <ArrowRight size={16} /></button>
+    </div></div>
     {connect}
-    <div className="week-heading">
+    <div className="week-heading panel">
       <div className="week-title"><span className="week-icon"><CalendarDays size={19} /></span><div><h2>{dateRange(start)}</h2><p>{week?.title ?? 'Weekly cycle'}{start === current ? ' · Current week' : ''}</p></div></div>
       <div className="week-controls">
         <button className="icon-button" aria-label="Previous week" disabled={index < 1} onClick={() => selectWeek(choices[index - 1])}><ChevronLeft size={17} /></button>
@@ -47,15 +50,19 @@ export function Dashboard({ tracker, start, selectWeek, date, selectDate, range,
         <button className="icon-button" aria-label="Next week" disabled={index >= choices.length - 1} onClick={() => selectWeek(choices[index + 1])}><ChevronRight size={17} /></button>
       </div>
     </div>
-    <div className="metrics-grid">
+    <div className="overview-metrics">
+      <div className="panel metric-group">
       <Metric icon={<ListChecks />} title="Planned revisions" value={planned.length} detail={week ? week.title : 'No approved plan'} />
       <Metric icon={<CheckCircle2 />} title="Completed" value={complete.length} detail={planned.length ? Math.round(complete.length / planned.length * 100) + '% of the plan' : 'Of the weekly plan'} accent />
       <Metric icon={<CircleDashed />} title="Pending" value={outstanding.length} detail="Outstanding in this plan" />
       <Metric icon={<Clock3 />} title="Revision minutes" value={<>{weeklyMinutes}<small> / 420</small></>} detail={Math.max(0, 420 - weeklyMinutes) + ' min remaining this week'} accent />
+      </div>
+      <div className="panel metric-group">
       <Metric icon={<Activity />} title="Average recall" value={<>{format(stats.recall)}{stats.recall !== null && <small> / 8</small>}</>} detail="Across completed revisions" />
       <Metric icon={<Target />} title="Average follow-ups" value={<>{format(stats.followup)}{stats.followup !== null && <small> / 5</small>}</>} detail="Permanent interview questions" />
       <Metric icon={<PlusCircle />} title="Newly solved" value={added.length} detail="Registered this week" />
       <Metric icon={<Layers3 />} title="Tracked problems" value={tracked(tracker).size} detail="Unique across all weeks" />
+      </div>
     </div>
     <div className="overview-grid">
       <DayPanel tracker={tracker} date={date} selectDate={selectDate} range={range} selectRange={selectRange} open={open} add={add} />
@@ -80,7 +87,7 @@ export function DayPanel({ tracker, date, selectDate, range, selectRange, open, 
     .sort((a, b) => a.slot.localeCompare(b.slot))
   const completed = activeRevisions(tracker).filter(r => tracker.completions[r.id]?.actualDate === date)
   const solved = tracker.registrations.filter(problem => problem.solved === date)
-  return <Section title="Daily review" detail={range ? spanLabel(range) : dateLabel(date, { weekday: 'long', month: 'long', day: 'numeric' })}
+  return <Section title="Daily review" className="day-review" detail={range ? spanLabel(range) : dateLabel(date, { weekday: 'long', month: 'long', day: 'numeric' })}
     action={<ReviewDatePicker date={date} range={range} selectDate={selectDate} selectRange={selectRange} />}>
     {range ? <RangeReview tracker={tracker} range={range} open={open} /> : <>
       <div className="day-budget"><span><strong>{used}</strong> / 60 min</span><span>{Math.max(0, 60 - used)} min remaining</span><Progress value={used} /></div>
@@ -90,7 +97,11 @@ export function DayPanel({ tracker, date, selectDate, range, selectRange, open, 
       {completed.length > 0 && <div className="stack-list"><h3>Completed <span>{completed.length}</span></h3>{completed.map(r =>
         <RevisionRow key={r.id} revision={r} completion={tracker.completions[r.id]} open={() => open(r)} />)}</div>}
       <div className="stack-list solved-list"><div className="section-head"><h3>Newly solved <span>{solved.length}</span></h3>{addAction(add)}</div>
-      {solved.map(problem => <p key={problem.number}>#{problem.number} · {problem.name}</p>)}</div>
+      {solved.map(problem => <div key={problem.number} className="revision-row">
+        <span className="row-symbol done"><Check size={16} /></span>
+        <span className="row-name"><strong>{problem.name}</strong><small>#{problem.number}</small></span>
+        <DifficultyLabel difficulty={problem.difficulty} />
+      </div>)}</div>
     </>}
   </Section>
 }
@@ -127,7 +138,7 @@ export function Analytics({ tracker }: { tracker: Tracker }) {
     date: dateLabel(start), ...aggregate(completedIn(tracker, start, addDays(start, 6))),
   }))
   return <>
-    <div className="page-heading"><div><h1>Performance analytics</h1><p>Recall and time efficiency across your completed revisions.</p></div></div>
+    <div className="page-heading"><h1>Performance Analytics</h1></div>
     <div className="metrics-grid">
       <Metric icon={<Activity />} title="Average recall" value={format(stats.recall)} detail="Out of 8 checkpoints" />
       <Metric icon={<Target />} title="Average follow-ups" value={format(stats.followup)} detail="Out of 5 questions" />
@@ -141,7 +152,7 @@ export function Analytics({ tracker }: { tracker: Tracker }) {
           <XAxis dataKey="date" stroke="var(--muted)" /><YAxis domain={[0, 8]} stroke="var(--muted)" />
           <Tooltip contentStyle={chartStyle} itemStyle={{ color: 'var(--ink)' }} />
           <Line type="linear" dataKey="recall" name="Recall /8" stroke="var(--accent)" strokeWidth={2} isAnimationActive={false} />
-          <Line type="linear" dataKey="followup" name="Follow-ups /5" stroke="var(--muted)" strokeDasharray="5 4" isAnimationActive={false} />
+          <Line type="linear" dataKey="followup" name="Follow-ups /5" stroke="var(--chart-alternate)" strokeDasharray="5 4" isAnimationActive={false} />
         </LineChart></ResponsiveContainer></figure> : <Empty title="No performance data" detail="Complete a revision to start tracking your recall." />}
     </Section>
     <div className="two-col">

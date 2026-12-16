@@ -1,11 +1,13 @@
 import { StrictMode, useEffect, useMemo, useRef, useState, type SetStateAction } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
-  Activity, ArrowRight, CalendarDays, CalendarRange, ChevronDown, Cloud, Code2, ExternalLink, FileSpreadsheet,
+  Activity, ArrowRight, CalendarCheck, CalendarDays, CalendarRange, ChevronDown, Cloud, ExternalLink, FileSpreadsheet,
   History as HistoryIcon, LayoutGrid, LogOut, Menu, Monitor, Moon, PanelLeftClose, PanelLeftOpen, PlusCircle, RefreshCw,
   Settings as SettingsIcon, Sun, X, Zap,
 } from 'lucide-react'
 import { Analytics, Dashboard, DayPanel } from './dashboard'
+import { DailyActivity } from './activity'
+import { LeetCodeMark, SheetsMark } from './brand'
 import type { DateSpan } from './review-range'
 import { authorize, isFreshSession, loadIdentity, type Session } from './google'
 import { canRestoreGoogleSession, forgetGoogleSession, rememberGoogleSession, restoreGoogleSession } from './google-session'
@@ -18,7 +20,6 @@ import { SheetsRepository, sheetUrl, TrackerPrivacyError } from './repository'
 import { parseCatalog } from './catalog'
 import { type Destination, Empty, Notice, Section } from './ui'
 import { freshDraft, History, NewProblems, Planning, readFile, Recall } from './workflows'
-import '@fontsource-variable/inter'
 import './styles.css'
 
 type Theme = 'day' | 'night' | 'system'
@@ -29,6 +30,7 @@ const navigation = [
   { label: 'Today’s Revisions', icon: CalendarDays },
   { label: 'Quick Revision', icon: Zap },
   { label: 'New Problems', icon: PlusCircle },
+  { label: 'Daily Activity', icon: CalendarCheck },
   { label: 'Performance Analytics', icon: Activity },
   { label: 'Revision History', icon: HistoryIcon },
   { label: 'Weekly Planning', icon: CalendarRange },
@@ -98,7 +100,7 @@ function App() {
     function apply() {
       const resolved = theme === 'system' ? media.matches ? 'night' : 'day' : theme
       document.documentElement.dataset.theme = resolved
-      document.querySelector('meta[name="theme-color"]')?.setAttribute('content', resolved === 'night' ? '#141618' : '#F5F6F8')
+      document.querySelector('meta[name="theme-color"]')?.setAttribute('content', resolved === 'night' ? '#1f1f1f' : '#ffffff')
     }
     localStorage.setItem('slate-theme', theme)
     apply()
@@ -358,10 +360,10 @@ function App() {
   }
   const privateUrl = workbook && session && permission ? sheetUrl(workbook) : undefined
   const connectCard = restoring && online ? <div className="connect-card panel" role="status">
-    <span className="connect-icon"><FileSpreadsheet size={22} /></span>
+    <span className="connect-icon"><SheetsMark size={24} /></span>
     <div className="connect-copy"><h2>Reconnecting to Google Sheets</h2><p>Opening your private tracker.</p></div>
   </div> : !canSave && online && (!workbook || !session || !permission) ? <div className="connect-card panel">
-    <span className="connect-icon"><FileSpreadsheet size={22} /></span>
+    <span className="connect-icon"><SheetsMark size={24} /></span>
     <div className="connect-copy"><h2>{needsCreate && repository ? 'Create your private tracker' : choices.length && repository ? 'Choose your tracker' : workbook ? 'Reconnect to Google Sheets' : 'Connect your private tracker'}</h2>
       <p>{needsCreate && repository ? 'Your revision data will be stored in a new private spreadsheet.' : googleConfigured ? 'Use your Google account to sync revisions across devices.' : 'Configure a Google OAuth client to connect and sync your tracker.'}</p></div>
     {choices.length > 0 && repository ? <div className="choice-buttons">{choices.map((file, i) => <button key={file.id} className="button secondary" disabled={busy} onClick={() => {
@@ -377,13 +379,20 @@ function App() {
 
   return <div className={'app-layout' + (collapsed ? ' sidebar-small' : '')}>
     <a href="#content" className="skip-link">Skip to content</a>
+    <header className="topbar">
+      <div className="topbar-leading">
+        <button className="icon-button mobile-toggle" aria-label={mobileNav ? 'Close menu' : 'Open menu'} aria-expanded={mobileNav} aria-controls="workspace-sidebar" onClick={() => setMobileNav(!mobileNav)}>{mobileNav ? <X size={20} /> : <Menu size={20} />}</button>
+        <button className="brand" onClick={() => go('Overview')} title="Overview"><LeetCodeMark /><strong>LeetCode Workspace</strong></button>
+        <button className="icon-button collapse-toggle" aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'} aria-expanded={!collapsed} aria-controls="workspace-sidebar" onClick={() => setCollapsed(!collapsed)}>{collapsed ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={18} />}</button>
+      </div>
+      <div className="top-actions">
+        <span className={'sync-state' + (canSave ? ' connected' : '')}><SheetsMark />{!online ? 'Offline' : canSave ? 'Google Sheets' : restoring ? 'Reconnecting' : 'Disconnected'}</span>
+        <button className="icon-button" aria-label="Sync Google Sheets" disabled={busy || restoring || !online || (!repository && !googleConfigured)} onClick={sync}><RefreshCw size={17} /></button>
+      </div>
+    </header>
     {mobileNav && <button className="mobile-scrim" aria-label="Close navigation" onClick={() => setMobileNav(false)} />}
-    <aside className={'sidebar' + (mobileNav ? ' mobile-open' : '')}>
-      <button className="brand" onClick={() => go('Overview')} title="Overview"><span className="brand-mark"><Code2 size={23} /></span>
-        <span className="brand-text"><strong>LeetCode Workspace</strong>{' '}<small>Interview preparation</small></span>
-      </button>
+    <aside id="workspace-sidebar" className={'sidebar' + (mobileNav ? ' mobile-open' : '')}>
       <nav className="sidebar-nav" aria-label="Workspace">
-        <div className="nav-label">Workspace</div>
         {navigation.map(({ label, icon: Icon }) => <button key={label} className={page === label ? 'nav-active' : ''} title={label} aria-current={page === label ? 'page' : undefined}
           onClick={() => go(label)}><Icon size={18} /><span>{label}</span></button>)}
       </nav>
@@ -392,17 +401,6 @@ function App() {
       </div>
     </aside>
     <div className="main-area">
-      <header className="topbar">
-        <div className="breadcrumbs">
-          <button className="icon-button mobile-toggle" aria-label={mobileNav ? 'Close menu' : 'Open menu'} aria-expanded={mobileNav} onClick={() => setMobileNav(!mobileNav)}>{mobileNav ? <X size={20} /> : <Menu size={20} />}</button>
-          <button className="icon-button collapse-toggle" aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'} onClick={() => setCollapsed(!collapsed)}>{collapsed ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={18} />}</button>
-          <span className="crumb-home">Workspace</span><span className="crumb-divider">/</span><strong>{page}</strong>
-        </div>
-        <div className="top-actions">
-          <span className={'sync-state' + (canSave ? ' connected' : '')}><span />{!online ? 'Offline' : canSave ? 'Google Sheets' : restoring ? 'Reconnecting' : 'Disconnected'}</span>
-          <button className="icon-button" aria-label="Sync Google Sheets" disabled={busy || restoring || !online || (!repository && !googleConfigured)} onClick={sync}><RefreshCw size={17} /></button>
-        </div>
-      </header>
       <main id="content" className="main-content" tabIndex={-1}>
         {!online && <Notice kind="error">Offline. Only data already loaded is visible. Revision drafts stay in this tab until saved.</Notice>}
         {message && <div className="banner"><Notice kind={message.error ? 'error' : 'success'}>{message.value}</Notice><button className="icon-button dismiss" aria-label="Dismiss message" onClick={() => setMessage(undefined)}><X size={16} /></button></div>}
@@ -414,15 +412,16 @@ function App() {
         {busy && !workbook && <div className="skeleton" role="status" aria-label="Connecting to Google Sheets" />}
         {page !== 'Overview' && page !== 'Settings' && connectCard}
         {page === 'Overview' && <Dashboard tracker={tracker} start={start} selectWeek={selectWeek} date={date} selectDate={setReviewDate} range={reviewRange} selectRange={setReviewRange} open={open}
-          recall={() => go('Quick Revision')} add={() => go('New Problems')} plan={() => go('Weekly Planning')} connect={connectCard} />}
+          recall={() => go('Quick Revision')} add={() => go('New Problems')} plan={() => go('Weekly Planning')} activity={() => go('Daily Activity')} connect={connectCard} />}
         {page === 'Today’s Revisions' && <>
-          <div className="page-heading"><div><h1>Today’s revisions</h1><p>Review overdue work first and plan within your 60-minute budget.</p></div><button className="button primary" onClick={() => go('Quick Revision')}>Start revision <ArrowRight size={16} /></button></div>
+          <div className="page-heading"><div><h1>Today’s Revisions</h1><p>Review overdue work first and plan within your 60-minute budget.</p></div><button className="button primary" onClick={() => go('Quick Revision')}>Start revision <ArrowRight size={16} /></button></div>
           <DayPanel tracker={tracker} date={date} selectDate={setReviewDate} range={reviewRange} selectRange={setReviewRange} open={open} add={() => go('New Problems')} />
         </>}
         {page === 'Quick Revision' && (revision ? <Recall key={revision.id} revision={revision} completion={completed} review={tracker.reviews[revision.id]} draft={draft} change={change} save={save} saveReview={saveReview}
           busy={busy} canSave={canSave} index={queue.findIndex(r => r.id === revision.id)} total={queue.length} back={() => go('Today’s Revisions')} />
-          : <><div className="page-heading"><div><h1>Quick revision</h1><p>Practice one problem at a time.</p></div></div><Section title="Revision queue"><Empty title="No revision is eligible right now" detail="View your schedule or review an approved plan." action={<button className="button secondary" onClick={() => go('Weekly Planning')}>Weekly planning</button>} /></Section></>)}
+          : <><div className="page-heading"><div><h1>Quick Revision</h1><p>Practice one problem at a time.</p></div></div><Section title="Revision queue"><Empty title="No revision is eligible right now" detail="View your schedule or review an approved plan." action={<button className="button secondary" onClick={() => go('Weekly Planning')}>Weekly planning</button>} /></Section></>)}
         {page === 'New Problems' && <NewProblems tracker={tracker} register={register} busy={busy} canSave={canSave} report={m => report(m, true)} />}
+        {page === 'Daily Activity' && <DailyActivity tracker={tracker} open={open} />}
         {page === 'Performance Analytics' && <Analytics tracker={tracker} />}
         {page === 'Revision History' && <History tracker={tracker} open={open} />}
         {page === 'Weekly Planning' && <Planning tracker={tracker} busy={busy} canSave={canSave} openSheet={privateUrl} report={report}
@@ -439,12 +438,14 @@ function App() {
           <Section title="Appearance" detail="System follows the appearance setting on this device.">
             <fieldset className="theme-picker" aria-label="Appearance">
               {([{ value: 'day', Icon: Sun }, { value: 'night', Icon: Moon }, { value: 'system', Icon: Monitor }] as const).map(({ value, Icon }) =>
-                <label key={value}><input type="radio" name="theme" checked={theme === value} onChange={() => setTheme(value)} /><span><Icon size={20} />{value}</span></label>)}
+                <label key={value}><input type="radio" name="theme" checked={theme === value} onChange={() => setTheme(value)} />
+                  <span className="theme-choice"><i className="theme-thumbnail" data-preview={value} aria-hidden="true"><b /><b /><b /></i><span><Icon size={17} />{value}</span></span>
+                </label>)}
             </fieldset>
           </Section>
           <Section title="Google Sheets" detail="The tracker uses Pacific calendar dates and syncs with your authorized Google account.">
             {connectCard ?? <div className="form-actions inline">
-              {privateUrl && <a className="button secondary" href={privateUrl} target="_blank" rel="noreferrer"><FileSpreadsheet size={17} /> Open Google Sheet <ExternalLink size={14} /></a>}
+              {privateUrl && <a className="button secondary" href={privateUrl} target="_blank" rel="noreferrer"><SheetsMark /> Open Google Sheet <ExternalLink size={14} /></a>}
               <button className="button secondary" disabled={busy || !online} onClick={sync}><Cloud size={17} /> Sync now</button>
               <button className="button secondary" disabled={busy} onClick={disconnect}><LogOut size={16} /> Disconnect</button>
             </div>}

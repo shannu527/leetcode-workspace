@@ -1,7 +1,5 @@
 # LeetCode Workspace user and planning guide
 
-**Reference version:** Modern Slate V5.1 with dictation, partial marks, and separate review notes
-
 **Calendar:** America/Los_Angeles (Pacific time)
 
 Keep this guide in your ongoing ChatGPT planning conversation. Share the guide once, then send a fresh handoff each week. The guide explains how the app works. The handoff supplies your current results and outstanding work. [Open LeetCode Workspace](https://shannu527.github.io/leetcode-workspace/)
@@ -9,7 +7,7 @@ Keep this guide in your ongoing ChatGPT planning conversation. Share the guide o
 ## 1. Set up and reconnect
 
 1. Click **Connect Google** and use the Google account you configured for the app.
-2. On first use, click **Create tracker**. The app creates a private Google Sheet named **LeetCode Workspace | Modern Slate**. Use **Settings → Open Google Sheet** to find it later.
+2. On first use, click **Create tracker**. The app creates a private Google Sheet named **LeetCode Workspace**. Use **Settings → Open Google Sheet** to find it later. Older trackers may still have **Modern Slate** in the name.
 3. In **Weekly Planning**, paste the approved Week 1 JSON into **Approved plan JSON** or choose the private JSON file. Click **Review plan**, check the dates and totals, then click **Approve and import**. Check the revision count, total minutes, and Sunday mock against your approved plan.
 4. Return to **Overview**. Use the week dropdown if the dashboard is showing a different week.
 
@@ -38,12 +36,14 @@ Google permission lets the app find the tracker in Drive and read and write it i
 ### Dictate and review
 
 - Tap the microphone beside a checkpoint, follow-up, or general Revision notes field, speak, then tap the square to stop. Final text is appended to that note and can be edited. If the in-app microphone is unavailable, use your keyboard’s dictation where supported. The browser or keyboard may process speech online.
-- Choose **Save & review notes** to open the corrections tab as soon as the recall attempt saves. Compare against the answer, and type or dictate the details you missed under the relevant item. **Original recall** lets you see what you first wrote.
+- Choose **Save & review notes** to save the attempt and focus the first **Review note**. Each checkpoint and follow-up shows the saved **Recall note** alongside its **Review note** on desktop and above it on mobile. Type or dictate corrections in the review field.
 - Click **Save review notes**. You can open the completed attempt from **Revision History** and add more corrections later. Your original recall notes and score stay available. The report and weekly handoff include the saved review notes separately.
 
 **Example:** You revise an overdue problem on Tuesday. You predicted 6/8, recalled 5/8 checkpoints and 3/5 follow-ups, and took 13 minutes. Save Tuesday as the actual date and note the missed items. The app shows a prediction gap of +1. For a Medium problem, 13 minutes is within its 15-minute threshold. Use your own results when logging.
 
 **New problems:** Use **New Problems** after solving a problem and documenting its five permanent follow-ups. Search by title, select the numbered catalog match, enter the solved date, and register it. The app checks existing records for duplicates. If the title is missing, add verified catalog metadata in **Settings**. New problem-solving time is separate from the revision budget.
+
+**Daily Activity:** A date turns green when it has at least one saved revision or solved problem. Revisions use their actual revision date and problems use their registered solved date. Select a square to see that day’s work. The desktop view shows the past 12 months. On a narrow screen, use the month arrows to browse dates.
 
 ## 3. Review a date range in Overview
 
@@ -118,6 +118,7 @@ Use dates in `YYYY-MM-DD` format. This example is illustrative. For a real impor
 | **Today’s Revisions** | Open due or overdue problems, see completed work and registered problems for the review date, and check time remaining. |
 | **Quick Revision** | Type or dictate recall notes, mark right or missed items, and save separate corrections in Review notes. |
 | **New Problems** | Register a solved problem using a verified title and solved date. |
+| **Daily Activity** | Browse active days and see the revisions and solved problems recorded on each date. |
 | **Performance Analytics** | Review checkpoint and follow-up hit rates, prediction gaps, time efficiency, and historical trends. Averages use completed attempts. **N/A** means there is insufficient data. |
 | **Revision History** | Filter approved records by week and view pending, completed, and carried revisions. |
 | **Weekly Planning** | Export results, review recommendations, import and approve a schedule, or mark a checkpoint drill complete. |
