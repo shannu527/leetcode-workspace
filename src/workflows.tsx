@@ -320,9 +320,13 @@ export function NewProblems({ tracker, register, busy, canSave, report }: {
         <div className="wide"><button className="button primary" disabled={busy || !canSave || Boolean(duplicate) || !chosen}>Register problem <ArrowRight size={16} /></button></div>
       </form>
     </Section>
-    <Section title="Solved problem register" className="record-list">
+    <Section title="Solved problem register" className="record-list solved-register">
       {tracker.registrations.length ? [...tracker.registrations].sort((a, b) => b.solved.localeCompare(a.solved)).map(problem =>
-        <div className="stat-row" key={problem.number}><strong>#{problem.number} · {problem.name}</strong><DifficultyLabel difficulty={problem.difficulty} /><time dateTime={problem.solved}>{dateLabel(problem.solved)}</time></div>)
+        <div className="stat-row" key={problem.number}>
+          <strong>#{problem.number} · {problem.name}</strong>
+          <DifficultyLabel difficulty={problem.difficulty} />
+          <time dateTime={problem.solved}>{dateLabel(problem.solved)}</time>
+        </div>)
         : <Empty title="No solved problems registered" />}
     </Section>
   </>

@@ -108,6 +108,34 @@ test('uses catalog autocomplete by keyboard and prevents duplicate registrations
   expect(google.appends).toBe(1)
 })
 
+test('keeps difficulty badges and dates aligned across solved problems', async ({ page }) => {
+  await connect(page)
+  await nav(page, 'New Problems')
+  const title = page.getByRole('combobox', { name: 'Problem name' })
+  const problems = [
+    { name: 'Two Sum', solved: '2028-06-09' },
+    { name: 'Find First and Last Position of Element in Sorted Array', solved: '2028-06-10' },
+    { name: 'Median of Two Sorted Arrays', solved: '2028-06-11' },
+  ]
+  const rows = page.locator('.solved-register .stat-row')
+  for (const [index, problem] of problems.entries()) {
+    await title.fill(problem.name)
+    await title.press('ArrowDown')
+    await title.press('Enter')
+    await page.getByLabel('Solved date').fill(problem.solved)
+    await page.getByRole('button', { name: 'Register problem' }).click()
+    await expect(rows).toHaveCount(index + 1)
+  }
+
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    const badges = await rows.locator('.difficulty').evaluateAll(items => items.map(item => item.getBoundingClientRect().left))
+    const dates = await rows.locator('time').evaluateAll(items => items.map(item => item.getBoundingClientRect().right))
+    expect(new Set(badges).size).toBe(1)
+    expect(new Set(dates).size).toBe(1)
+  }
+})
+
 test('rejects shared trackers before displaying their data', async ({ page }) => {
   const google = await connect(page)
   google.denyPrivacy = true
