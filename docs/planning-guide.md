@@ -37,8 +37,8 @@ Google permission lets the app find the tracker in Drive and read and write it i
 
 ### Dictate and review
 
-- Tap the microphone beside a checkpoint or follow-up note, speak, then tap the square to stop. Final text is appended to that note and can be edited. If the in-app microphone is unavailable, use your keyboard’s dictation where supported. The browser or keyboard may process speech online.
-- Choose **Save revision** to keep the recall attempt open. Switch from **Recall notes** to **Review notes**, compare against the answer, and type or dictate the details you missed under the relevant item. **Original recall** lets you see what you first wrote.
+- Tap the microphone beside a checkpoint, follow-up, or general Revision notes field, speak, then tap the square to stop. Final text is appended to that note and can be edited. If the in-app microphone is unavailable, use your keyboard’s dictation where supported. The browser or keyboard may process speech online.
+- Choose **Save & review notes** to open the corrections tab as soon as the recall attempt saves. Compare against the answer, and type or dictate the details you missed under the relevant item. **Original recall** lets you see what you first wrote.
 - Click **Save review notes**. You can open the completed attempt from **Revision History** and add more corrections later. Your original recall notes and score stay available. The report and weekly handoff include the saved review notes separately.
 
 **Example:** You revise an overdue problem on Tuesday. You predicted 6/8, recalled 5/8 checkpoints and 3/5 follow-ups, and took 13 minutes. Save Tuesday as the actual date and note the missed items. The app shows a prediction gap of +1. For a Medium problem, 13 minutes is within its 15-minute threshold. Use your own results when logging.

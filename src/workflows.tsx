@@ -14,11 +14,18 @@ export function freshDraft(date = todayAt()): Draft {
   return { predicted: null, checks: Array<boolean>(8).fill(false), followups: Array<boolean>(5).fill(false), minutes: null, notes: '', actualDate: date, peeked: false }
 }
 
+function PartialRecallIcon() {
+  return <svg className="partial-icon" width="18" height="18" viewBox="0 0 20 20" aria-hidden="true">
+    <path d="M10 2.5a7.5 7.5 0 0 0 0 15Z" fill="currentColor" />
+    <circle cx="10" cy="10" r="7.5" fill="none" stroke="currentColor" strokeWidth="1.8" />
+  </svg>
+}
+
 export function Recall({
   revision, completion, review, draft, change, save, saveReview, busy, canSave, index, total, back,
 }: {
   revision: Revision; completion?: Completion; review?: SavedReview; draft: Draft; change: (draft: SetStateAction<Draft>) => void
-  save: (next: boolean) => void; saveReview: () => void; busy: boolean; canSave: boolean; index: number; total: number; back: () => void
+  save: (next: boolean) => Promise<boolean>; saveReview: () => void; busy: boolean; canSave: boolean; index: number; total: number; back: () => void
 }) {
   const value = completion ?? draft
   const locked = Boolean(completion) || busy
@@ -56,24 +63,24 @@ export function Recall({
       setCopyStatus({ id: revision.id, message: 'Clipboard unavailable. You can select and copy your notes.' })
     }
   }
-  function noteEditor(field: string, label: string, note: string, disabled: boolean, update: (transform: (value: string) => string) => void) {
+  function noteEditor(field: string, label: string, note: string, disabled: boolean, update: (transform: (value: string) => string) => void, maxLength = RECALL_NOTE_LIMIT, rows = 2) {
     const microphone = voice.state?.field === field ? voice.state : undefined
     const dictate = () => {
       if (microphone) { voice.stop(); return }
       voice.start(field, transcript => update(previous => {
         const separator = previous && !/\s$/.test(previous) ? ' ' : ''
-        return (previous + separator + transcript).slice(0, RECALL_NOTE_LIMIT)
+        return (previous + separator + transcript).slice(0, maxLength)
       }))
     }
     return <>
       <div className="recall-note-entry">
-        <textarea rows={2} aria-label={label} placeholder={field.startsWith('review') ? 'What did you miss or learn?' : 'What did you recall?'}
-          maxLength={RECALL_NOTE_LIMIT} disabled={disabled} value={note}
+        <textarea rows={rows} aria-label={label} placeholder={field === 'general' ? 'Additional observations' : field.startsWith('review') ? 'Correction or missed point' : 'Recall note'}
+          maxLength={maxLength} disabled={disabled} value={note}
           onChange={event => { const text = event.target.value; update(() => text) }} />
         {voice.available && <button type="button" className="dictation-button"
           aria-label={(microphone ? 'Stop dictation for ' : 'Dictate ') + label}
           aria-pressed={Boolean(microphone)} title={microphone ? 'Stop dictation' : 'Dictate note'}
-          disabled={disabled || Boolean(voice.state && !microphone) || microphone?.phase === 'stopping' || note.length >= RECALL_NOTE_LIMIT && !microphone}
+          disabled={disabled || Boolean(voice.state && !microphone) || microphone?.phase === 'stopping' || note.length >= maxLength && !microphone}
           onClick={dictate}>
           {microphone ? <Square size={15} aria-hidden="true" /> : <Mic size={17} aria-hidden="true" />}
         </button>}
@@ -88,7 +95,7 @@ export function Recall({
 
   function assessmentResult(correct: boolean, partial: boolean) {
     return <small className="assessment-result">
-      {partial ? <span className="half-mark" aria-hidden="true">◐</span>
+      {partial ? <PartialRecallIcon />
         : correct ? <Check size={15} aria-hidden="true" /> : <X size={15} aria-hidden="true" />}
       <span>{partial ? 'Partially right' : correct ? 'Correct' : 'Missed'}</span>
     </small>
@@ -134,7 +141,7 @@ export function Recall({
           <button type="button" className="mark-partial" aria-label={'Mark ' + label + ' partially right'}
             title="Partially right" aria-pressed={partial} disabled={disabled}
             onClick={() => mark(partial ? 'unmarked' : 'partial')}>
-            <span className="half-mark" aria-hidden="true">◐</span>
+            <PartialRecallIcon />
           </button>
           <button type="button" className="mark-missed" aria-label={'Mark ' + label + ' missed'}
             title="Mark missed" aria-pressed={missed} disabled={disabled}
@@ -213,10 +220,10 @@ export function Recall({
             </fieldset>
           </Section>
           <div className="two-col recall-assessment">
-            <Section title="Recall checkpoints" detail="Write what you recall first. After checking, use ✓ for right, ◐ for partially right, or × for missed. Both ✓ and ◐ count as right." action={<span className="pill">{score(value.checks)} / 8</span>}>
+            <Section title="Recall checkpoints" action={<span className="pill">{score(value.checks)} / 8</span>}>
               <div className="check-list">{assessment('checks', checkpointLabels)}</div>
             </Section>
-            <Section title="Permanent follow-ups" detail="Use your five saved questions. Capture each answer from memory before checking." action={<span className="pill">{score(value.followups)} / 5</span>}>
+            <Section title="Permanent follow-ups" action={<span className="pill">{score(value.followups)} / 5</span>}>
               <div className="check-list">{assessment('followups', FOLLOW_UPS)}</div>
             </Section>
           </div>
@@ -226,8 +233,11 @@ export function Recall({
                 onChange={event => change({ ...draft, minutes: event.target.value ? event.target.valueAsNumber : null })} /></label>
               <label>Actual revision date<input required type="date" max={todayAt()} value={value.actualDate} disabled={locked}
                 onChange={event => change({ ...draft, actualDate: event.target.value })} /></label>
-              <label className="wide">Revision notes<textarea maxLength={5000} rows={4} disabled={locked} value={value.notes}
-                placeholder="Any additional observations, corrections, or next steps." onChange={event => change({ ...draft, notes: event.target.value })} /></label>
+              <div className="wide">
+                <div className="revision-notes-label">Revision notes</div>
+                {noteEditor('general', 'Revision notes', value.notes, locked,
+                  update => change(current => ({ ...current, notes: update(current.notes) })), 5000, 4)}
+              </div>
             </div>
             {completion ? <div className="completion-details">
               <span>Prediction gap <strong>{completion.predicted - score(completion.checks)}</strong></span>
@@ -241,6 +251,10 @@ export function Recall({
           </Section>
           {!completion && <div className="form-actions">
             <button type="submit" className="button secondary" disabled={busy || !canSave || Boolean(voice.state)}><Save size={16} /> Save revision</button>
+            <button type="button" className="button secondary" disabled={busy || !canSave || Boolean(voice.state)} onClick={event => {
+              if (!event.currentTarget.form?.reportValidity()) return
+              void save(false).then(saved => { if (saved) switchTab('review') })
+            }}>Save &amp; review notes</button>
             <button type="submit" className="button primary" disabled={busy || !canSave || Boolean(voice.state)} onClick={event => {
               event.preventDefault()
               if (event.currentTarget.form?.reportValidity()) save(true)
@@ -251,10 +265,10 @@ export function Recall({
       <div id="review-notes-panel" role="tabpanel" aria-labelledby="review-tab" hidden={noteTab !== 'review'} className="recall-form">
         {noteTab === 'review' && (completion ? <>
           <div className="two-col">
-            <Section title="Review checkpoints" detail="Record a correction or a point you missed when checking the answer.">
+            <Section title="Review checkpoints">
               <div className="check-list">{reviewItems('checks', checkpointLabels)}</div>
             </Section>
-            <Section title="Review follow-ups" detail="Note anything you would add to your original answer.">
+            <Section title="Review follow-ups">
               <div className="check-list">{reviewItems('followups', FOLLOW_UPS)}</div>
             </Section>
           </div>
@@ -264,7 +278,7 @@ export function Recall({
             </button>
           </div>
         </> : <Section title="Review after saving">
-          <p>Save this revision first, then add your corrections here while checking the answer.</p>
+          <button type="button" className="button secondary compact" onClick={() => switchTab('recall')}>Back to Recall notes</button>
         </Section>)}
       </div>
       {(completion || hasRecallNotes(value.recallNotes)) && <div className="recall-copy">

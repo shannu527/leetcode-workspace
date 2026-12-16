@@ -313,14 +313,14 @@ function App() {
       resetDraft(); setSelected(undefined); setPage('Overview'); setMessage(undefined)
     })
   }
-  function save(next: boolean) {
-    if (!revision || !repository || !canSave || completed) return
+  async function save(next: boolean) {
+    if (!revision || !repository || !canSave || completed) return false
     const invalid = validateDraft(draft, revision, tracker)
-    if (invalid) { report(invalid, true); window.scrollTo(0, 0); return }
+    if (invalid) { report(invalid, true); window.scrollTo(0, 0); return false }
     if (draft.actualDate < revision.slot && !eligible(tracker, draft.actualDate).some(r => r.id === revision.id)) {
       report('Pull forward only the next eligible revision when there is time in the daily budget.', true)
       window.scrollTo(0, 0)
-      return
+      return false
     }
     const completion: Completion = {
       id: revision.id, attempt: attempt.current || crypto.randomUUID(),
@@ -329,7 +329,7 @@ function App() {
       notes: draft.notes, recallNotes: draft.recallNotes, partial: draft.partial?.length ? draft.partial : undefined,
     }
     attempt.current = completion.attempt
-    void run(async () => {
+    return run(async () => {
       const data = await repository.save(workbook, completion, revision.slot)
       setTracker(data)
       resetDraft()

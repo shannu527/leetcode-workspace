@@ -189,7 +189,9 @@ section.panel { padding: 17px 19px; }
 .mark-partial:hover:not(:disabled), .mark-partial[aria-pressed="true"], .check-option.partial {
   color: var(--partial-text); background: var(--partial);
 }
-.half-mark { font-size: 18px; line-height: 1; }
+.partial-icon { flex-shrink: 0; }
+.mark-partial:not(:disabled) { color: var(--partial-text); }
+.revision-notes-label { font-size: 13px; font-weight: 580; margin-bottom: 5px; }
 .check-option.correct { color: var(--correct-text); background: var(--correct); }
 .check-option.missed { color: var(--missed-text); background: var(--missed); }
 .form-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 13px; align-items: end; }

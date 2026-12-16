@@ -27,7 +27,7 @@ async function enterRevision(page: Page) {
   await nav(page, 'Quick Revision')
   await page.getByRole('radio', { name: '5', exact: true }).check()
   await page.getByLabel('Minutes taken').fill('7')
-  await page.getByLabel('Revision notes').fill('Recall trigger. Review missed items.')
+  await page.getByRole('textbox', { name: 'Revision notes', exact: true }).fill('Recall trigger. Review missed items.')
 }
 
 test('creates a tracker, imports a plan, saves and shows 13 assessments and a confirmed zero', async ({ page }) => {
@@ -377,7 +377,7 @@ test('records explicit misses and exports recall notes and saved assessment resu
   expect(copy).not.toContain('[✗ Missed]')
 
   await page.getByLabel('Minutes taken').fill('7')
-  await expect(page.getByLabel('Revision notes')).toHaveValue('')
+  await expect(page.getByRole('textbox', { name: 'Revision notes', exact: true })).toHaveValue('')
   await page.getByRole('button', { name: 'Save revision', exact: true }).click()
   await expect(page.getByText('Revision saved to your Google Sheet.')).toBeVisible()
   await nav(page, 'Revision History')
@@ -459,6 +459,10 @@ test('partial recall counts as right and stays separately marked in history and 
   const c1 = page.getByRole('checkbox', { name: 'C1. Brute Force', exact: true })
   const partial = page.getByRole('button', { name: 'Mark C1. Brute Force partially right', exact: true })
   await c1.check()
+  for (const colorScheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme })
+    await expect(partial.locator('svg.partial-icon circle')).toBeVisible()
+  }
   await partial.click()
   await expect(c1).not.toBeChecked()
   await expect(partial).toHaveAttribute('aria-pressed', 'true')
@@ -545,11 +549,15 @@ test('dictation supports saved recall and separate post-save review notes withou
   await page.evaluate(() => window.dispatchEvent(new Event('fixture-microphone-denied')))
   await expect(page.getByText(/Microphone access is unavailable/)).toBeVisible()
   await expect(checkpointNote).toHaveValue('Typed trigger. Try each pair.')
-  await page.getByRole('button', { name: 'Save revision', exact: true }).click()
+  await page.getByRole('button', { name: 'Dictate Revision notes', exact: true }).click()
+  await speak('Practice this tomorrow.', true)
+  await page.getByRole('button', { name: 'Stop dictation for Revision notes', exact: true }).click()
+  await expect(page.getByRole('textbox', { name: 'Revision notes', exact: true })).toHaveValue(
+    'Recall trigger. Review missed items. Practice this tomorrow.')
+  await page.getByRole('button', { name: 'Save & review notes', exact: true }).click()
   await expect(page.getByText('Revision saved to your Google Sheet.')).toBeVisible()
-  await expect(page.getByText('Return both indices.', { exact: true })).toBeVisible()
+  await expect(page.getByRole('tab', { name: 'Review notes', exact: true })).toHaveAttribute('aria-selected', 'true')
 
-  await page.getByRole('tab', { name: 'Review notes', exact: true }).click()
   const reviewField = page.getByRole('textbox', { name: 'C1. Brute Force review note', exact: true })
   await reviewField.fill('After checking:')
   await page.getByRole('button', { name: 'Dictate C1. Brute Force review note' }).click()
@@ -578,6 +586,7 @@ test('dictation supports saved recall and separate post-save review notes withou
   await expect(page.getByText('Handoff copied.')).toBeVisible()
   const handoff = JSON.parse(await page.evaluate(() => navigator.clipboard.readText()))
   const saved = handoff.completedRevisions[0]
+  expect(saved.assessment.notes).toContain('Practice this tomorrow.')
   expect(saved.assessment.recallNotes.checkpoints[0]).toBe('Typed trigger. Try each pair.')
   expect(saved.reviewNotes.checkpoints[0]).toBe('After checking: I omitted the distinct indices condition.')
   expect(saved.reviewNotes.followups[0]).toBe('Explain why duplicate values can form a pair.')
