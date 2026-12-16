@@ -531,17 +531,24 @@ test('dictation supports saved recall and separate post-save review notes withou
   await context.grantPermissions(['clipboard-read', 'clipboard-write'])
   await page.addInitScript(() => {
     type FixtureResult = { resultIndex: number; results: { isFinal: boolean; 0: { transcript: string } }[] }
+    let abortFirstStart = true
     class FixtureRecognition {
       onstart?: () => void
       onresult?: (event: FixtureResult) => void
       onerror?: (event: { error: string }) => void
       onend?: () => void
-      phrases: { phrase: string }[] = []
       result = (event: Event) => this.onresult?.((event as CustomEvent<FixtureResult>).detail)
       denied = () => this.onerror?.({ error: 'not-allowed' })
       networkFailed = () => this.onerror?.({ error: 'network' })
       start() {
-        document.documentElement.dataset.dictationHints = this.phrases.map(item => item.phrase).join(',')
+        if (abortFirstStart) {
+          abortFirstStart = false
+          queueMicrotask(() => {
+            this.onerror?.({ error: 'aborted' })
+            this.onend?.()
+          })
+          return
+        }
         window.addEventListener('fixture-speech-result', this.result)
         window.addEventListener('fixture-microphone-denied', this.denied)
         window.addEventListener('fixture-speech-network-error', this.networkFailed)
@@ -554,22 +561,17 @@ test('dictation supports saved recall and separate post-save review notes withou
         window.removeEventListener('fixture-speech-network-error', this.networkFailed)
       }
     }
-    class FixturePhrase {
-      constructor(readonly phrase: string) {}
-    }
     Object.defineProperty(window, 'SpeechRecognition', { value: FixtureRecognition })
-    Object.defineProperty(window, 'SpeechRecognitionPhrase', { value: FixturePhrase })
   })
   await connect(page)
   await importWeek(page)
-  await enterRevision(page)
+  await nav(page, 'Quick Revision')
   const checkpointNote = page.getByRole('textbox', { name: 'C1. Brute Force recall note', exact: true })
   const reviewField = page.getByRole('textbox', { name: 'C1. Brute Force review note', exact: true })
-  await expect(reviewField).toBeEditable()
+  await expect(checkpointNote).toBeEditable()
   await checkpointNote.fill('Typed trigger.')
   await page.getByRole('button', { name: 'Dictate C1. Brute Force recall note' }).click()
   await expect(page.getByText('Listening…', { exact: true })).toBeVisible()
-  await expect(page.locator('html')).toHaveAttribute('data-dictation-hints', /Two Sum.*min-heap/)
   await expect(page.getByRole('button', { name: 'Complete revision', exact: true })).toBeDisabled()
   const speak = (transcript: string, isFinal: boolean) => page.evaluate(({ transcript, isFinal }) => {
     window.dispatchEvent(new CustomEvent('fixture-speech-result', {
@@ -588,9 +590,17 @@ test('dictation supports saved recall and separate post-save review notes withou
   await page.getByRole('button', { name: 'Insert', exact: true }).click()
   await expect(checkpointNote).toHaveValue('Typed trigger. Try every pair.')
 
+  await page.getByRole('radio', { name: '5', exact: true }).check()
+  await page.getByLabel('Minutes taken').fill('7')
+  await page.getByRole('textbox', { name: 'Revision notes', exact: true }).fill('Recall trigger. Review missed items.')
+  await expect(reviewField).toBeEditable()
+
   await page.getByRole('button', { name: 'Dictate Q1 recall note', exact: true }).click()
+  await speak('Captured before interruption.', false)
   await page.evaluate(() => window.dispatchEvent(new Event('fixture-speech-network-error')))
   await expect(page.getByText(/Speech recognition could not reach the browser’s speech service/)).toBeVisible()
+  await expect(page.getByRole('textbox', { name: 'Dictated text', exact: true })).toHaveValue('Captured before interruption.')
+  await page.getByRole('button', { name: 'Discard', exact: true }).click()
   await page.getByRole('button', { name: 'Dictate Q1 recall note', exact: true }).click()
   await page.getByRole('button', { name: 'Stop dictation for Q1 recall note', exact: true }).click()
 
@@ -632,6 +642,13 @@ test('dictation supports saved recall and separate post-save review notes withou
   expect((await reviewField.boundingBox())!.y).toBeGreaterThan((await original.boundingBox())!.y)
   await expect(reviewField).toHaveValue('After checking: I omitted the distinct indices condition.')
   await expect(page.getByRole('textbox', { name: 'Q1 review note', exact: true })).toHaveValue('Explain why duplicate values can form a pair.')
+  await page.getByRole('button', { name: 'Dictate C1. Brute Force recall note', exact: true }).click()
+  await speak('Compare each pair once.', true)
+  await page.getByRole('button', { name: 'Stop dictation for C1. Brute Force recall note', exact: true }).click()
+  await page.getByRole('button', { name: 'Insert', exact: true }).click()
+  await expect(checkpointNote).toHaveValue('Typed trigger. Try every pair. Compare each pair once.')
+  await page.getByRole('button', { name: 'Save changes', exact: true }).click()
+  await expect(page.getByText('Revision updates saved to your Google Sheet.')).toBeVisible()
   await page.getByRole('button', { name: 'Copy assessment report' }).click()
   await expect(page.getByText('Assessment report copied.')).toBeVisible()
   const report = await page.evaluate(() => navigator.clipboard.readText())
@@ -644,7 +661,7 @@ test('dictation supports saved recall and separate post-save review notes withou
   const handoff = JSON.parse(await page.evaluate(() => navigator.clipboard.readText()))
   const saved = handoff.completedRevisions[0]
   expect(saved.assessment.notes).toContain('Practice this tomorrow.')
-  expect(saved.assessment.recallNotes.checkpoints[0]).toBe('Typed trigger. Try every pair.')
+  expect(saved.assessment.recallNotes.checkpoints[0]).toBe('Typed trigger. Try every pair. Compare each pair once.')
   expect(saved.reviewNotes.checkpoints[0]).toBe('After checking: I omitted the distinct indices condition.')
   expect(saved.reviewNotes.followups[0]).toBe('Explain why duplicate values can form a pair.')
 })

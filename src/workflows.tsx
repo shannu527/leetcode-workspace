@@ -46,8 +46,6 @@ export function Recall({
   const [transcripts, setTranscripts] = useState<Record<string, string>>({})
   const [expanded, setExpanded] = useState<Record<string, boolean>>({})
   const writingDisabled = busy || !canSave || Boolean(voice.state) || Object.values(transcripts).some(text => text.trim())
-  const vocabulary = [revision.name, 'min-heap', 'max-heap', 'dummy node', 'linked list', 'hash map',
-    'two pointers', 'binary search', 'Big O', 'N log N', 'N log K', 'space complexity', 'time complexity']
   function resizeControl(field: string, label: string) {
     return <button type="button" className="dictation-button"
       aria-label={(expanded[field] ? 'Shrink ' : 'Expand ') + label} aria-expanded={Boolean(expanded[field])}
@@ -102,7 +100,7 @@ export function Recall({
       voice.start(field, text => {
         setTranscripts(current => ({ ...current, [field]: combined(current[field] ?? '', text) }))
         change(current => current)
-      }, vocabulary)
+      })
     }
     return <>
       <div className="recall-note-entry">
@@ -114,7 +112,7 @@ export function Recall({
           {voice.available && !disabled && <button type="button" className="dictation-button"
             aria-label={(microphone ? 'Stop dictation for ' : 'Dictate ') + label}
             aria-pressed={Boolean(microphone)} title={microphone ? 'Stop dictation' : 'Dictate note'}
-            disabled={Boolean(voice.state && !microphone) || microphone?.phase === 'stopping' || note.length >= maxLength && !microphone}
+            disabled={Boolean(voice.state && !microphone) || microphone?.phase === 'stopping'}
             onClick={dictate}>
             {microphone ? <Square size={15} aria-hidden="true" /> : <Mic size={17} aria-hidden="true" />}
           </button>}
@@ -200,7 +198,7 @@ export function Recall({
       <div className="point-notes">
         <div className="point-note">
           <label className="note-label" htmlFor={'recall-' + point}>Recall note</label>
-          {noteEditor('recall-' + point, label + ' recall note', note, locked || disabled, updateNote)}
+          {noteEditor('recall-' + point, label + ' recall note', note, locked, updateNote)}
         </div>
         <fieldset className={'recall-result' + state} aria-label={label + ' recall result'}>
           <legend className="note-label">Recall result</legend>
