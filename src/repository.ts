@@ -2,7 +2,7 @@ import { type ApiError, googleRequest, type Session } from './google'
 import { combinedCatalog } from './catalog'
 import {
   type Completion, type Problem, type Registration, type Tracker, type Week,
-  dateValid, eligible, isSlow, score, timing, todayAt, tracked, validateDraft, validatePlan, ZONE,
+  dateValid, eligible, isSlow, score, timing, todayAt, tracked, validRecallNotes, validateDraft, validatePlan, ZONE,
 } from './model'
 
 const DRIVE = 'https://www.googleapis.com/drive/v3'
@@ -57,7 +57,7 @@ function checks(sheetId: number, start: number, end: number, rows: number) {
   } }
 }
 const settings = [
-  { title: '_Events', header: ['Revision ID', 'Attempt', ...columns.slice(3, 24), 'Slow', 'Viewed answer'] },
+  { title: '_Events', header: ['Revision ID', 'Attempt', ...columns.slice(3, 24), 'Slow', 'Viewed answer', 'Recall notes (JSON)'] },
   { title: '_Register', header: ['Solved Date', 'Problem No.', 'Problem Name', 'Difficulty', 'Attempt'] },
   { title: '_Drills', header: ['Week Start', 'Drill Date', 'Checkpoint Index', 'Completed'] },
   { title: '_Catalog', header: ['Problem No.', 'Problem Name', 'Difficulty', 'Official Slug'] },
@@ -80,10 +80,14 @@ export function decodeEvents(rows: Row[]) {
     if (!Number.isInteger(predicted) || predicted < 0 || predicted > 8 || !Number.isInteger(minutes) || minutes < 1) {
       throw new Error('The tracker contains an invalid revision event. Review the workbook before writing.')
     }
+    const recallNotes: unknown = row[25] ? JSON.parse(text(row[25])) : undefined
+    if (recallNotes !== undefined && !validRecallNotes(recallNotes)) {
+      throw new Error('The tracker contains invalid recall notes for a revision.')
+    }
     completions[id] = {
       id, attempt: text(row[1]), predicted, checks: row.slice(3, 11).map(bool),
       followups: row.slice(12, 17).map(bool), minutes, actualDate: row[19],
-      notes: text(row[20]), peeked: bool(row[24]),
+      notes: text(row[20]), peeked: bool(row[24]), recallNotes,
     }
   }
   return completions
@@ -180,7 +184,7 @@ export class SheetsRepository {
     const metadata = await this.metadata(id)
     const tabs = metadata.sheets.map(s => s.properties).filter(t => /^Week \d+$/.test(t.title))
     const [config, events, register, drills, catalog, ...weeks] = await this.ranges(id, [
-      "'_Config'!A1:B1", "'_Events'!A2:Y", "'_Register'!A2:E", "'_Drills'!A2:D", "'_Catalog'!A2:D",
+      "'_Config'!A1:B1", "'_Events'!A2:Z", "'_Register'!A2:E", "'_Drills'!A2:D", "'_Catalog'!A2:D",
       ...tabs.map(tab => quoted(tab.title) + '!A2:AF'),
     ])
     if (text(config.values?.[0]?.[1]) !== VERSION) throw new Error('The workbook schema version is unsupported.')
@@ -218,7 +222,7 @@ export class SheetsRepository {
       if (previous.attempt === completion.attempt && JSON.stringify(previous) === JSON.stringify({
         id: completion.id, attempt: completion.attempt, predicted: completion.predicted, checks: completion.checks,
         followups: completion.followups, minutes: completion.minutes, actualDate: completion.actualDate,
-        notes: completion.notes, peeked: completion.peeked,
+        notes: completion.notes, peeked: completion.peeked, recallNotes: completion.recallNotes,
       })) return before
       throw new Error('This revision was saved elsewhere. Sync to view the confirmed revision.')
     }
@@ -231,10 +235,11 @@ export class SheetsRepository {
     }
     let failure: unknown
     try {
-      await this.append(id, '_Events', 'Y', [
+      await this.append(id, '_Events', 'Z', [
         revision.id, completion.attempt, completion.predicted, ...completion.checks, score(completion.checks),
         ...completion.followups, score(completion.followups), completion.minutes, completion.actualDate, completion.notes,
         completion.predicted - score(completion.checks), timing(completion.actualDate, revision.date), isSlow(completion, revision), completion.peeked,
+        completion.recallNotes ? JSON.stringify(completion.recallNotes) : '',
       ])
     } catch (error) { failure = error }
     const after = await this.load(id)

@@ -4,7 +4,7 @@ import { ArrowRight, Check, ChevronLeft, Clipboard, Clock3, Download, ExternalLi
 import { combinedCatalog, searchCatalog } from './catalog'
 import {
   type Completion, type Draft, type Problem, type Registration, type Revision, type Tracker,
-  activeRevisions, addDays, aggregate, CHECKPOINTS, dateLabel, dateRange, dateValid, daysOf, isSlow,
+  activeRevisions, addDays, aggregate, CHECKPOINTS, dateLabel, dateRange, dateValid, daysOf, emptyRecallNotes, FOLLOW_UPS, hasRecallNotes, isSlow, RECALL_NOTE_LIMIT,
   mockCandidate, pending, recommendations, score, todayAt, tracked, validatePlan, weakest,
 } from './model'
 import { CompletionStatus, Empty, format, Notice, RevisionRow, Section } from './ui'
@@ -21,14 +21,42 @@ export function Recall({
 }) {
   const value = completion ?? draft
   const locked = Boolean(completion) || busy
-  const assessment = (kind: 'checks' | 'followups', labels: string[]) => labels.map((label, i) => {
+  const notes = value.recallNotes ?? emptyRecallNotes()
+  const checkpointLabels = CHECKPOINTS.map((label, i) => 'C' + (i + 1) + '. ' + label)
+  const [copyStatus, setCopyStatus] = useState<{ id: string; message: string }>()
+  async function copyRecall() {
+    const lines = (labels: readonly string[], values: string[]) => labels.map((label, i) =>
+      label + ': ' + (values[i].trim() || '(blank)')).join('\n')
+    try {
+      await navigator.clipboard.writeText([
+        '#' + revision.number + ' ' + revision.name,
+        lines(checkpointLabels, notes.checkpoints),
+        lines(FOLLOW_UPS, notes.followups),
+      ].join('\n\n'))
+      setCopyStatus({ id: revision.id, message: 'Recall notes copied.' })
+    } catch {
+      setCopyStatus({ id: revision.id, message: 'Clipboard unavailable. You can select and copy your notes.' })
+    }
+  }
+  const assessment = (kind: 'checks' | 'followups', labels: readonly string[]) => labels.map((label, i) => {
     const field = value[kind][i]
     const state = completion ? field ? ' correct' : ' missed' : ''
-    return <label key={label} className={'check-option' + state}>
-      <input type="checkbox" checked={field} disabled={locked || value.predicted === null}
-        onChange={event => change({ ...draft, [kind]: draft[kind].map((item, index) => index === i ? event.target.checked : item) })} />
-      <span>{label}</span>{completion && <small>{field ? 'Correct' : 'Missed'}</small>}
-    </label>
+    const noteKind = kind === 'checks' ? 'checkpoints' : 'followups'
+    const note = notes[noteKind][i]
+    return <div key={label} className="recall-item">
+      <label className={'check-option' + state}>
+        <input type="checkbox" checked={field} disabled={locked || value.predicted === null}
+          onChange={event => change({ ...draft, [kind]: draft[kind].map((item, index) => index === i ? event.target.checked : item) })} />
+        <span>{label}</span>{completion && <small>{field ? 'Correct' : 'Missed'}</small>}
+      </label>
+      {completion ? note && <p className="point-note-saved">{note}</p>
+        : <textarea rows={2} aria-label={label + ' recall note'} placeholder="What did you recall?"
+          maxLength={RECALL_NOTE_LIMIT} disabled={busy || value.predicted === null} value={note}
+          onChange={event => {
+            const next = event.target.value
+            change({ ...draft, recallNotes: { ...notes, [noteKind]: notes[noteKind].map((item, index) => index === i ? next : item) } })
+          }} />}
+    </div>
   })
   return <>
     <button className="back-link" onClick={back}><ChevronLeft size={17} /> Today’s revisions</button>
@@ -47,21 +75,27 @@ export function Recall({
         </fieldset>
       </Section>
       <div className="two-col recall-assessment">
-        <Section title="Recall checkpoints" detail="Mark each checkpoint you recalled correctly." action={<span className="pill">{score(value.checks)} / 8</span>}>
-          <div className="check-list">{assessment('checks', CHECKPOINTS.map((label, i) => 'C' + (i + 1) + '. ' + label))}</div>
+        <Section title="Recall checkpoints" detail="Write what you recall first. Tick each item you got right after checking." action={<span className="pill">{score(value.checks)} / 8</span>}>
+          <div className="check-list">{assessment('checks', checkpointLabels)}</div>
         </Section>
-        <Section title="Permanent follow-ups" detail="Use the five questions already documented for this problem." action={<span className="pill">{score(value.followups)} / 5</span>}>
-          <div className="check-list">{assessment('followups', Array.from({ length: 5 }, (_, i) => 'Q' + (i + 1)))}</div>
+        <Section title="Permanent follow-ups" detail="Use your five saved questions. Capture each answer from memory before checking." action={<span className="pill">{score(value.followups)} / 5</span>}>
+          <div className="check-list">{assessment('followups', FOLLOW_UPS)}</div>
         </Section>
       </div>
+      {hasRecallNotes(value.recallNotes) && <div className="recall-copy">
+        <button type="button" className="button secondary compact" onClick={() => void copyRecall()}>
+          <Clipboard size={15} /> Copy recall for scoring
+        </button>
+        {copyStatus?.id === revision.id && <span className="helper" role="status">{copyStatus.message}</span>}
+      </div>}
       <Section title="Revision details">
         <div className="form-grid">
           <label>Minutes taken<input required type="number" min="1" max="1440" value={value.minutes ?? ''} disabled={locked}
             onChange={event => change({ ...draft, minutes: event.target.value ? event.target.valueAsNumber : null })} /></label>
           <label>Actual revision date<input required type="date" max={todayAt()} value={value.actualDate} disabled={locked}
             onChange={event => change({ ...draft, actualDate: event.target.value })} /></label>
-          <label className="wide">Revision notes<textarea required maxLength={5000} rows={4} disabled={locked} value={value.notes}
-            placeholder="Recall trigger and a short explanation for each missed checkpoint or follow-up." onChange={event => change({ ...draft, notes: event.target.value })} /></label>
+          <label className="wide">Revision notes<textarea maxLength={5000} rows={4} disabled={locked} value={value.notes}
+            placeholder="Any additional observations, corrections, or next steps." onChange={event => change({ ...draft, notes: event.target.value })} /></label>
         </div>
         {completion ? <div className="completion-details">
           <span>Prediction gap <strong>{completion.predicted - score(completion.checks)}</strong></span>

@@ -13,9 +13,29 @@ export type Revision = {
   id: string; number: number; name: string; difficulty: Difficulty; date: string; slot: string
   type: 'Regular' | 'Mock'; limit: number; carriedTo?: string
 }
+export const FOLLOW_UPS = ['Q1', 'Q2', 'Q3', 'Q4', 'Q5'] as const
+export const RECALL_NOTE_LIMIT = 1000
+export type RecallNotes = { checkpoints: string[]; followups: string[] }
+
+export function emptyRecallNotes(): RecallNotes {
+  return { checkpoints: CHECKPOINTS.map(() => ''), followups: FOLLOW_UPS.map(() => '') }
+}
+
+export function validRecallNotes(value: unknown): value is RecallNotes {
+  if (!value || typeof value !== 'object') return false
+  const notes = value as Partial<RecallNotes>
+  const valid = (items: unknown, size: number) => Array.isArray(items) && items.length === size &&
+    items.every(item => typeof item === 'string' && item.length <= RECALL_NOTE_LIMIT)
+  return valid(notes.checkpoints, CHECKPOINTS.length) && valid(notes.followups, FOLLOW_UPS.length)
+}
+
+export function hasRecallNotes(notes?: RecallNotes) {
+  return Boolean(notes && [...notes.checkpoints, ...notes.followups].some(note => note.trim()))
+}
+
 export type Draft = {
   predicted: number | null; checks: boolean[]; followups: boolean[]; minutes: number | null
-  actualDate: string; notes: string; peeked: boolean
+  actualDate: string; notes: string; peeked: boolean; recallNotes?: RecallNotes
 }
 export type Completion = Omit<Draft, 'predicted' | 'minutes'> & { predicted: number; minutes: number; id: string; attempt: string }
 export type Drill = { date: string; checkpoint: number; completed: boolean }
@@ -89,7 +109,9 @@ export function validateDraft(draft: Draft, revision: Revision, tracker: Tracker
   if (revision.type === 'Regular' && sunday) return 'Sunday is reserved for the mock.'
   if (peekedOn(tracker, revision.number, draft.actualDate)) return 'This problem was already viewed on that date. Revisit it on a later day.'
   if (draft.checks.length !== 8 || draft.followups.length !== 5) return 'The assessment is incomplete.'
-  if (!draft.notes.trim() || draft.notes.length > 5000) return 'Add a recall trigger and explain any missed items (up to 5,000 characters).'
+  if (draft.recallNotes && !validRecallNotes(draft.recallNotes)) return 'Use up to 1,000 characters per recall note.'
+  if (draft.notes.length > 5000) return 'Use up to 5,000 characters in Revision notes.'
+  if (!draft.notes.trim() && !hasRecallNotes(draft.recallNotes)) return 'Add a checkpoint note, follow-up note, or general revision note.'
   return ''
 }
 export function aggregate(completions: Completion[]) {

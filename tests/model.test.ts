@@ -63,9 +63,9 @@ describe('date and revision model', () => {
     expect(eligible(data, date)).toEqual([])
     expect(minutesUsed(data, date)).toBe(51)
   })
-  it('requires the four revision fields and restricts Sunday and re-solving after a peek', () => {
+  it('requires revision details and restricts Sunday and re-solving after a peek', () => {
     expect(validateDraft({ ...full, predicted: null }, revision, tracker(), date)).toMatch(/predicted/)
-    expect(validateDraft({ ...full, notes: '' }, revision, tracker(), date)).toMatch(/trigger/)
+    expect(validateDraft({ ...full, notes: '' }, revision, tracker(), date)).toMatch(/revision note/)
     expect(validateDraft({ ...full, actualDate: addDays(date, 6) }, revision, tracker(), addDays(date, 6))).toMatch(/Sunday/)
     const data = { ...tracker(), completions: { fixture: { ...full, peeked: true } } }
     expect(validateDraft(full, revision, data, date)).toMatch(/already viewed/)

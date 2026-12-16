@@ -297,3 +297,10 @@ section.panel { padding: 17px 19px; }
 .range-dialog .rdp-month_caption { font-size: 15px; }
 .range-dialog-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 32px; padding-top: 8px; color: var(--muted); font-size: 12px; }
 
+
+.recall-item { display: grid; gap: 4px; min-width: 0; }
+.recall-item textarea, .point-note-saved { width: 100%; padding: 7px 9px; font-size: 13px; }
+.recall-item textarea { background: var(--background); }
+.recall-item + .recall-item { margin-top: 4px; }
+.point-note-saved { white-space: pre-wrap; overflow-wrap: anywhere; }
+.recall-copy { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
