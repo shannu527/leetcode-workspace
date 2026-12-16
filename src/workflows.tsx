@@ -45,6 +45,7 @@ export function Recall({
   const voice = useDictation()
   const [transcripts, setTranscripts] = useState<Record<string, string>>({})
   const [expanded, setExpanded] = useState<Record<string, boolean>>({})
+  const noteDrag = useRef<{ pointer: number; startY: number; height: number; note: HTMLTextAreaElement }>(undefined)
   const writingDisabled = busy || !canSave || Boolean(voice.state) || Object.values(transcripts).some(text => text.trim())
   function resizeControl(field: string, label: string) {
     return <button type="button" className="dictation-button"
@@ -104,10 +105,28 @@ export function Recall({
     }
     return <>
       <div className="recall-note-entry">
-        <textarea id={field} ref={field === 'review-C1' ? firstReviewNote : undefined} rows={expanded[field] ? 8 : rows}
-          aria-label={label} placeholder={field === 'general' ? 'Additional observations' : field.startsWith('review') ? 'Correction or missed point' : 'Recall note'}
-          maxLength={maxLength} readOnly={disabled} value={note}
-          onChange={event => { const text = event.target.value; update(() => text) }} />
+        <div className="resizable-note">
+          <textarea id={field} ref={field === 'review-C1' ? firstReviewNote : undefined} rows={expanded[field] ? 8 : rows}
+            aria-label={label} placeholder={field === 'general' ? 'Additional observations' : field.startsWith('review') ? 'Correction or missed point' : 'Recall note'}
+            maxLength={maxLength} readOnly={disabled} value={note}
+            onChange={event => { const text = event.target.value; update(() => text) }} />
+          <div className="note-resize-edge" aria-hidden="true"
+            onPointerDown={event => {
+              if (event.button !== 0 || !event.isPrimary) return
+              const note = event.currentTarget.parentElement?.querySelector('textarea')
+              if (!note) return
+              event.preventDefault()
+              event.currentTarget.setPointerCapture(event.pointerId)
+              noteDrag.current = { pointer: event.pointerId, startY: event.clientY, height: note.offsetHeight, note }
+            }}
+            onPointerMove={event => {
+              const drag = noteDrag.current
+              if (drag?.pointer === event.pointerId) drag.note.style.height = `${Math.max(40, drag.height + event.clientY - drag.startY)}px`
+            }}
+            onLostPointerCapture={event => {
+              if (noteDrag.current?.pointer === event.pointerId) noteDrag.current = undefined
+            }} />
+        </div>
         <div className="note-tools">
           {voice.available && !disabled && <button type="button" className="dictation-button"
             aria-label={(microphone ? 'Stop dictation for ' : 'Dictate ') + label}

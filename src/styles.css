@@ -390,7 +390,10 @@ button.revision-row:hover { box-shadow: inset 0 0 0 1px var(--border); }
 .recall-note-entry textarea { scroll-margin-top: 75px; }
 .note-tools { display: grid; gap: 4px; }
 .note-tools .dictation-button { height: 31px; width: 32px; }
-.recall-note-entry textarea { resize: vertical; min-height: 40px; }
+.resizable-note textarea { display: block; width: 100%; resize: none; min-height: 40px; }
+.note-resize-edge { display: grid; place-items: center; height: 12px; cursor: ns-resize; touch-action: none; }
+.note-resize-edge::after { content: ''; width: 30px; height: 3px; border-radius: 2px; background: var(--border); }
+.note-resize-edge:hover::after { background: var(--muted); }
 .recall-result { min-width: 0; }
 .result-options { display: grid; gap: 5px; }
 .result-choice {
