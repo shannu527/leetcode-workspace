@@ -38,7 +38,7 @@ export function Recall({
   const elapsedSeconds = timer ? Math.floor(timerElapsed(timer, clock) / 1000) : 0
   const elapsedLabel = [Math.floor(elapsedSeconds / 3600), Math.floor(elapsedSeconds / 60) % 60, elapsedSeconds % 60]
     .map(unit => String(unit).padStart(2, '0')).join(':')
-  const locked = Boolean(completion) || busy
+  const locked = busy
   const notes = value.recallNotes ?? emptyRecallNotes()
   const checkpointLabels = CHECKPOINTS.map((label, i) => 'C' + (i + 1) + '. ' + label)
   const reviewNotes = draft.review?.notes ?? review?.notes ?? emptyRecallNotes()
@@ -199,13 +199,8 @@ export function Recall({
       <div className={'check-option' + state}>{label}</div>
       <div className="point-notes">
         <div className="point-note">
-          {completion ? <><span className="note-label">Recall note</span>
-              <div className="recall-note-entry">
-                <p className={'point-note-saved' + (expanded['recall-' + point] ? ' expanded' : '')}>{note || '—'}</p>
-                {resizeControl('recall-' + point, label + ' recall note')}
-              </div></>
-            : <><label className="note-label" htmlFor={'recall-' + point}>Recall note</label>
-              {noteEditor('recall-' + point, label + ' recall note', note, locked || disabled, updateNote)}</>}
+          <label className="note-label" htmlFor={'recall-' + point}>Recall note</label>
+          {noteEditor('recall-' + point, label + ' recall note', note, locked || disabled, updateNote)}
         </div>
         <fieldset className={'recall-result' + state} aria-label={label + ' recall result'}>
           <legend className="note-label">Recall result</legend>
@@ -271,9 +266,9 @@ export function Recall({
       </div>
       <Section title="Revision details">
         <div className="form-grid">
-          <label>Minutes taken<input required type="number" min="1" max="1440" value={value.minutes ?? (timer ? timerMinutes(timer, clock) ?? '' : '')} disabled={locked}
+          <label>Minutes taken<input type="number" min="1" max="1440" value={value.minutes ?? (timer ? timerMinutes(timer, clock) ?? '' : '')} disabled={locked}
             onChange={event => change({ ...draft, minutes: event.target.value ? event.target.valueAsNumber : null })} /></label>
-          <label>Actual revision date<input required type="date" max={todayAt()} value={value.actualDate} disabled={locked}
+          <label>Actual revision date<input type="date" max={todayAt()} value={value.actualDate} disabled={locked}
             onChange={event => change({ ...draft, actualDate: event.target.value })} /></label>
           <div className="wide">
             <label className="revision-notes-label" htmlFor="general">Revision notes</label>

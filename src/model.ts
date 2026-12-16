@@ -66,7 +66,7 @@ export const timerElapsed = (timer: RevisionTimer, now = Date.now()) =>
   timer.elapsedMs + (timer.startedAt === null ? 0 : Math.max(0, now - timer.startedAt))
 export const timerMinutes = (timer: RevisionTimer, now = Date.now()) => Math.ceil(timerElapsed(timer, now) / 60000) || null
 export type Tracker = {
-  timers?: Record<string, SavedTimer>; assessmentVersions?: Record<string, string>; assessmentOrder?: Record<string, number>
+  timers?: Record<string, SavedTimer>; assessmentVersions?: Record<string, string>; assessmentOrder?: Record<string, number>; detailVersions?: Record<string, string>
   progress?: Record<string, SavedProgress>; weeks: Week[]; completions: Record<string, Completion>
   reviews: Record<string, SavedReview>; registrations: Registration[]; catalog: Problem[]
 }

@@ -103,7 +103,7 @@ const REVIEW_PREFIX = 'review:'
 const AMEND_PREFIX = 'amend:'
 const SUMMARY_PREFIX = 'summary:'
 type AssessmentEdit = { baseVersion: string; marks: AssessmentMarks }
-type RevisionEdit = { assessment?: AssessmentEdit; review?: ReviewDraft }
+type RevisionEdit = { assessment?: AssessmentEdit; review?: ReviewDraft; details?: { baseVersion: string; value: Pick<Completion, 'predicted' | 'minutes' | 'actualDate' | 'notes' | 'peeked' | 'recallNotes'> } }
 
 function validMarks(marks: AssessmentMarks) {
   const flags = (items: unknown, size: number) => Array.isArray(items) && items.length === size && items.every(item => typeof item === 'boolean')
@@ -116,6 +116,7 @@ function decodeEdits(rows: Row[], completions: Record<string, Completion>) {
   const reviews: Record<string, SavedReview> = Object.create(null)
   const assessmentVersions: Record<string, string> = Object.create(null)
   const assessmentOrder: Record<string, number> = Object.create(null)
+  const detailVersions: Record<string, string> = Object.create(null)
   for (const [index, row] of rows.entries()) {
     const event = text(row[0])
     const version = text(row[1])
@@ -128,15 +129,20 @@ function decodeEdits(rows: Row[], completions: Record<string, Completion>) {
     } else if (event.startsWith(AMEND_PREFIX)) {
       const id = event.slice(AMEND_PREFIX.length)
       if (!completions[id] || !version) continue
-      const { assessment, review } = JSON.parse(text(row[3])) as RevisionEdit
+      const { assessment, review, details } = JSON.parse(text(row[3])) as RevisionEdit
       if (assessment && (assessmentVersions[id] ?? '') !== assessment.baseVersion ||
-          review && (reviews[id]?.version ?? '') !== review.baseVersion) continue
+          review && (reviews[id]?.version ?? '') !== review.baseVersion ||
+          details && (detailVersions[id] ?? '') !== details.baseVersion) continue
       if (assessment) {
         if (!validMarks(assessment.marks)) throw new Error('The tracker contains invalid updated recall marks.')
         const { checks, followups, partial, codingResult } = assessment.marks
         completions[id] = { ...completions[id], checks, followups, partial, codingResult }
         assessmentVersions[id] = version
         assessmentOrder[id] = index + 1
+      }
+      if (details) {
+        completions[id] = { ...completions[id], ...details.value }
+        detailVersions[id] = version
       }
       if (review) {
         if (!validRecallNotes(review.notes)) throw new Error('The tracker contains invalid review notes for a revision.')
@@ -148,7 +154,7 @@ function decodeEdits(rows: Row[], completions: Record<string, Completion>) {
       reviews[event] = { version, notes }
     }
   }
-  return { reviews, assessmentVersions, assessmentOrder }
+  return { reviews, assessmentVersions, assessmentOrder, detailVersions }
 }
 
 function summaryMark(row: number, snapshotColumn: number, originalColumn: number) {
@@ -400,21 +406,24 @@ export class SheetsRepository {
     throw failure ?? new Error('Google has not confirmed the save. Sync before retrying.')
   }
   async saveRevisionEdit(id: string, revisionId: string, edit: RevisionEdit, version: string) {
-    const { assessment, review } = edit
+    const { assessment, review, details } = edit
     await this.privateFile(id)
     const before = await this.load(id)
     if (!before.completions[revisionId]) throw new Error('Save the revision before updating its results.')
     if (assessment && !validMarks(assessment.marks)) throw new Error('Review the current recall and coding results.')
     if (review && !validRecallNotes(review.notes)) throw new Error('Use up to 1,000 characters per review note.')
+    if (details && (!Number.isInteger(details.value.predicted) || details.value.predicted < 0 || details.value.predicted > 8 || !Number.isInteger(details.value.minutes) || details.value.minutes < 1 || details.value.minutes > 1440 || !dateValid(details.value.actualDate) || details.value.actualDate > todayAt() || details.value.notes.length > 5000 || details.value.recallNotes && !validRecallNotes(details.value.recallNotes))) throw new Error('Check the revision details before saving.')
     const confirmed = (tracker: Tracker) =>
       (!assessment || tracker.assessmentVersions?.[revisionId] === version) &&
-      (!review || tracker.reviews[revisionId]?.version === version)
+      (!review || tracker.reviews[revisionId]?.version === version) &&
+      (!details || tracker.detailVersions?.[revisionId] === version)
     if (confirmed(before)) {
       if (assessment) await this.refreshWeekSummary(id, revisionId, before)
       return before
     }
     if (assessment && (before.assessmentVersions?.[revisionId] ?? '') !== assessment.baseVersion ||
-        review && (before.reviews[revisionId]?.version ?? '') !== review.baseVersion) {
+        review && (before.reviews[revisionId]?.version ?? '') !== review.baseVersion ||
+        details && (before.detailVersions?.[revisionId] ?? '') !== details.baseVersion) {
       throw new Error('This revision changed on another device. Sync and reopen it before saving.')
     }
     let failure: unknown

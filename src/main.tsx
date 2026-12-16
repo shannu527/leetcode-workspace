@@ -387,18 +387,26 @@ function App() {
   const marksChanged = completed && (draft.checks.some((mark, index) => mark !== completed.checks[index]) ||
     draft.followups.some((mark, index) => mark !== completed.followups[index]) ||
     (draft.partial ?? []).join(',') !== (completed.partial ?? []).join(',') || draft.codingResult !== completed.codingResult)
+  const detailsChanged = completed && (draft.predicted !== completed.predicted || draft.minutes !== completed.minutes ||
+    draft.actualDate !== completed.actualDate || draft.notes !== completed.notes || draft.peeked !== completed.peeked ||
+    JSON.stringify(draft.recallNotes ?? null) !== JSON.stringify(completed.recallNotes ?? null))
   function saveReview() {
-    if (!revision || !completed || !repository || !canSave || (!draft.review && !marksChanged)) return
+    if (!revision || !completed || !repository || !canSave || (!draft.review && !marksChanged && !detailsChanged)) return
     const assessment = marksChanged ? {
       baseVersion: assessmentBase.current ?? tracker.assessmentVersions?.[revision.id] ?? '',
       marks: { checks: draft.checks, followups: draft.followups, partial: draft.partial, codingResult: draft.codingResult },
     } : undefined
+    const details = detailsChanged ? {
+      baseVersion: tracker.detailVersions?.[revision.id] ?? '',
+      value: { predicted: draft.predicted!, minutes: draft.minutes!, actualDate: draft.actualDate,
+        notes: draft.notes, peeked: draft.peeked, recallNotes: draft.recallNotes },
+    } : undefined
     const version = progressAttempt.current ||= crypto.randomUUID()
     void run(async () => {
-      const data = await repository.saveRevisionEdit(workbook, revision.id, { assessment, review: draft.review }, version)
+      const data = await repository.saveRevisionEdit(workbook, revision.id, { assessment, review: draft.review, details }, version)
       setTracker(data)
       resetDraft()
-      report(marksChanged ? 'Revision updates saved to your Google Sheet.' : 'Review notes saved to your Google Sheet.')
+      report('Revision updates saved to your Google Sheet.')
     })
   }
   function register(registration: Registration, id: string) {
@@ -464,10 +472,10 @@ function App() {
         {page === 'Overview' && <Dashboard tracker={tracker} start={start} selectWeek={selectWeek} date={date} selectDate={setReviewDate} range={reviewRange} selectRange={setReviewRange} open={open}
           recall={() => go('Quick Revision')} add={() => go('New Problems')} plan={() => go('Weekly Planning')} activity={() => go('Daily Activity')} connect={connectCard} />}
         {page === 'Today’s Revisions' && <>
-          <div className="page-heading"><div><h1>Today’s Revisions</h1><p>Review overdue work first and plan within your 60-minute budget.</p></div><button className="button primary" onClick={() => go('Quick Revision')}>Start revision <ArrowRight size={16} /></button></div>
+          <div className="page-heading"><div><h1>Today’s Revisions</h1><p>Review overdue work and choose what to practice today.</p></div><button className="button primary" onClick={() => go('Quick Revision')}>Start revision <ArrowRight size={16} /></button></div>
           <DayPanel tracker={tracker} date={date} selectDate={setReviewDate} range={reviewRange} selectRange={setReviewRange} open={open} add={() => go('New Problems')} />
         </>}
-        {page === 'Quick Revision' && (revision ? <Recall key={revision.id} revision={revision} completion={completed} review={tracker.reviews[revision.id]} draft={draft} change={change} save={save} saveProgress={saveProgress} saveReview={saveReview} marksChanged={Boolean(marksChanged)} timer={timer} toggleTimer={toggleTimer}
+        {page === 'Quick Revision' && (revision ? <Recall key={revision.id} revision={revision} completion={completed} review={tracker.reviews[revision.id]} draft={draft} change={change} save={save} saveProgress={saveProgress} saveReview={saveReview} marksChanged={Boolean(marksChanged || detailsChanged)} timer={timer} toggleTimer={toggleTimer}
           busy={busy} canSave={canSave} index={queue.findIndex(r => r.id === revision.id)} total={queue.length} back={() => go('Today’s Revisions')} />
           : <><div className="page-heading"><div><h1>Quick Revision</h1><p>Practice one problem at a time.</p></div></div><Section title="Revision queue"><Empty title="No revision is eligible right now" detail="View your schedule or review an approved plan." action={<button className="button secondary" onClick={() => go('Weekly Planning')}>Weekly planning</button>} /></Section></>)}
         {page === 'New Problems' && <NewProblems tracker={tracker} register={register} busy={busy} canSave={canSave} report={m => report(m, true)} />}

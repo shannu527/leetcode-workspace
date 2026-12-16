@@ -18,9 +18,6 @@ const chartStyle = { background: 'var(--surface)', color: 'var(--ink)', borderCo
 function Metric({ icon, title, value, detail, accent }: { icon: ReactNode; title: string; value: ReactNode; detail: string; accent?: boolean }) {
   return <div className="metric panel"><div className="metric-label"><span className={'metric-icon ' + (accent ? 'accent' : '')}>{icon}</span>{title}</div><div className="metric-value">{value}</div><div className="metric-detail">{detail}</div></div>
 }
-function Progress({ value, max = 60 }: { value: number; max?: number }) {
-  return <div className="progress" role="progressbar" aria-label="Revision minutes" aria-valuemin={0} aria-valuemax={max} aria-valuenow={Math.min(max, value)}><span style={{ width: Math.min(100, value / max * 100) + '%' }} /></div>
-}
 export function Dashboard({ tracker, start, selectWeek, date, selectDate, range, selectRange, open, recall, add, plan, activity, connect }: DashboardProps) {
   const current = weekStart(todayAt())
   const end = addDays(start, 6)
@@ -55,7 +52,7 @@ export function Dashboard({ tracker, start, selectWeek, date, selectDate, range,
       <Metric icon={<ListChecks />} title="Planned revisions" value={planned.length} detail={week ? week.title : 'No approved plan'} />
       <Metric icon={<CheckCircle2 />} title="Completed" value={complete.length} detail={planned.length ? Math.round(complete.length / planned.length * 100) + '% of the plan' : 'Of the weekly plan'} accent />
       <Metric icon={<CircleDashed />} title="Pending" value={outstanding.length} detail="Outstanding in this plan" />
-      <Metric icon={<Clock3 />} title="Revision minutes" value={<>{weeklyMinutes}<small> / 420</small></>} detail={Math.max(0, 420 - weeklyMinutes) + ' min remaining this week'} accent />
+      <Metric icon={<Clock3 />} title="Revision minutes" value={weeklyMinutes} detail="Spent this week" accent />
       </div>
       <div className="panel metric-group">
       <Metric icon={<Activity />} title="Average recall" value={<>{format(stats.recall)}{stats.recall !== null && <small> / 8</small>}</>} detail="Across completed revisions" />
@@ -90,7 +87,7 @@ export function DayPanel({ tracker, date, selectDate, range, selectRange, open, 
   return <Section title="Daily review" className="day-review" detail={range ? spanLabel(range) : dateLabel(date, { weekday: 'long', month: 'long', day: 'numeric' })}
     action={<ReviewDatePicker date={date} range={range} selectDate={selectDate} selectRange={selectRange} />}>
     {range ? <RangeReview tracker={tracker} range={range} open={open} /> : <>
-      <div className="day-budget"><span><strong>{used}</strong> / 60 min</span><span>{Math.max(0, 60 - used)} min remaining</span><Progress value={used} /></div>
+      <div className="day-budget"><span><strong>{used}</strong> min spent today</span></div>
       <div className="stack-list"><h3>Due revisions <span>{due.length}</span></h3>
         {due.length ? due.map(r => <RevisionRow key={r.id} revision={r} open={() => open(r)} />) : <Empty title="No revisions due" detail={sunday ? 'Sunday is reserved for the mock.' : 'Approved revisions will appear here.'} />}
       </div>
