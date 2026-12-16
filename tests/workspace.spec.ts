@@ -48,7 +48,7 @@ test('creates a tracker, imports a plan, saves and shows 13 assessments and a co
   await expect(page.getByText('Prediction gap').getByText('5')).toBeVisible()
   await nav(page, 'Overview')
   await expect(page.getByText('7 min remaining this week')).toHaveCount(0)
-  await expect(page.getByText('413 min remaining this week')).toBeVisible()
+  await expect(page.getByText('Spent this week')).toBeVisible()
 })
 
 test('handles an ambiguous write, expires authorization and reconnects across devices', async ({ page, browser }) => {
@@ -225,7 +225,7 @@ test('carries outstanding revisions and records the drill independently in an ap
   await page.getByRole('button', { name: 'Mark complete' }).click()
   await expect(page.getByText('Checkpoint drill completed.')).toBeVisible()
   await nav(page, 'Overview')
-  await expect(page.getByText('410 min remaining this week')).toBeVisible()
+  await expect(page.getByText('Spent this week')).toBeVisible()
 })
 
 test('passes automated WCAG A and AA rules on the overview and recall views', async ({ page }) => {

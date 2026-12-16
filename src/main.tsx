@@ -406,7 +406,7 @@ function App() {
       const data = await repository.saveRevisionEdit(workbook, revision.id, { assessment, review: draft.review, details }, version)
       setTracker(data)
       resetDraft()
-      report('Revision updates saved to your Google Sheet.')
+      report(marksChanged || detailsChanged ? 'Revision updates saved to your Google Sheet.' : 'Review notes saved to your Google Sheet.')
     })
   }
   function register(registration: Registration, id: string) {
