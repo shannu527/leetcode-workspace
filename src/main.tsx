@@ -240,7 +240,12 @@ function App() {
       window.scrollTo(0, 0)
       return
     }
-    const completion: Completion = { ...draft, id: revision.id, attempt: attempt.current || crypto.randomUUID(), predicted: draft.predicted!, minutes: draft.minutes! }
+    const completion: Completion = {
+      id: revision.id, attempt: attempt.current || crypto.randomUUID(),
+      predicted: draft.predicted!, minutes: draft.minutes!, actualDate: draft.actualDate,
+      checks: draft.checks, followups: draft.followups, peeked: draft.peeked,
+      notes: draft.notes, recallNotes: draft.recallNotes,
+    }
     attempt.current = completion.attempt
     void run(async () => {
       const data = await repository.save(workbook, completion, revision.slot)

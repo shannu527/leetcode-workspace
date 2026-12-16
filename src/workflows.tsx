@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import type { ChangeEvent, KeyboardEvent } from 'react'
-import { ArrowRight, Check, ChevronLeft, Clipboard, Clock3, Download, ExternalLink, FileUp, Info, ListChecks, Save, Search, Video } from 'lucide-react'
+import { ArrowRight, Check, ChevronLeft, Clipboard, Clock3, Download, ExternalLink, FileUp, Info, ListChecks, Save, Search, Video, X } from 'lucide-react'
 import { combinedCatalog, searchCatalog } from './catalog'
 import {
   type Completion, type Draft, type Problem, type Registration, type Revision, type Tracker,
@@ -25,30 +25,55 @@ export function Recall({
   const checkpointLabels = CHECKPOINTS.map((label, i) => 'C' + (i + 1) + '. ' + label)
   const [copyStatus, setCopyStatus] = useState<{ id: string; message: string }>()
   async function copyRecall() {
-    const lines = (labels: readonly string[], values: string[]) => labels.map((label, i) =>
-      label + ': ' + (values[i].trim() || '(blank)')).join('\n')
+    const lines = (labels: readonly string[], values: string[], scores?: boolean[]) =>
+      labels.map((label, i) => {
+        const result = scores ? scores[i] ? ' [✓ Correct]' : ' [✗ Missed]' : ''
+        return label + ': ' + (values[i].trim() || '(blank)') + result
+      }).join('\n')
     try {
       await navigator.clipboard.writeText([
         '#' + revision.number + ' ' + revision.name,
-        lines(checkpointLabels, notes.checkpoints),
-        lines(FOLLOW_UPS, notes.followups),
+        lines(checkpointLabels, notes.checkpoints, completion?.checks),
+        lines(FOLLOW_UPS, notes.followups, completion?.followups),
+        ...(completion?.notes.trim() ? ['Revision notes: ' + completion.notes] : []),
       ].join('\n\n'))
-      setCopyStatus({ id: revision.id, message: 'Recall notes copied.' })
+      setCopyStatus({ id: revision.id, message: completion ? 'Assessment report copied.' : 'Recall notes copied.' })
     } catch {
       setCopyStatus({ id: revision.id, message: 'Clipboard unavailable. You can select and copy your notes.' })
     }
   }
   const assessment = (kind: 'checks' | 'followups', labels: readonly string[]) => labels.map((label, i) => {
     const field = value[kind][i]
-    const state = completion ? field ? ' correct' : ' missed' : ''
+    const missKey = kind + '-' + i
+    const misses = draft.markedMisses ?? []
+    const missed = completion ? !field : misses.includes(missKey)
+    const state = missed ? ' missed' : completion ? ' correct' : ''
     const noteKind = kind === 'checks' ? 'checkpoints' : 'followups'
     const note = notes[noteKind][i]
+    function mark(checked: boolean, markMissed: boolean) {
+      const otherMisses = misses.filter(item => item !== missKey)
+      change({
+        ...draft,
+        [kind]: draft[kind].map((item, index) => index === i ? checked : item),
+        markedMisses: markMissed ? [...otherMisses, missKey] : otherMisses,
+      })
+    }
     return <div key={label} className="recall-item">
-      <label className={'check-option' + state}>
-        <input type="checkbox" checked={field} disabled={locked || value.predicted === null}
-          onChange={event => change({ ...draft, [kind]: draft[kind].map((item, index) => index === i ? event.target.checked : item) })} />
-        <span>{label}</span>{completion && <small>{field ? 'Correct' : 'Missed'}</small>}
-      </label>
+      <div className={'check-option' + state}>
+        <label>
+          <input type="checkbox" checked={field} disabled={locked || value.predicted === null}
+            onChange={event => mark(event.target.checked, false)} />
+          <span>{label}</span>
+        </label>
+        {completion ? <small className="assessment-result">
+          {field ? <Check size={15} aria-hidden="true" /> : <X size={15} aria-hidden="true" />}
+          {field ? 'Correct' : 'Missed'}
+        </small> : <button type="button" className="mark-missed" aria-label={'Mark ' + label + ' missed'}
+          title="Mark missed" aria-pressed={missed} disabled={locked || value.predicted === null}
+          onClick={() => mark(false, !missed)}>
+          <X size={17} aria-hidden="true" />
+        </button>}
+      </div>
       {completion ? note && <p className="point-note-saved">{note}</p>
         : <textarea rows={2} aria-label={label + ' recall note'} placeholder="What did you recall?"
           maxLength={RECALL_NOTE_LIMIT} disabled={busy || value.predicted === null} value={note}
@@ -75,16 +100,16 @@ export function Recall({
         </fieldset>
       </Section>
       <div className="two-col recall-assessment">
-        <Section title="Recall checkpoints" detail="Write what you recall first. Tick each item you got right after checking." action={<span className="pill">{score(value.checks)} / 8</span>}>
+        <Section title="Recall checkpoints" detail="Write what you recall first. After checking, tick correct items and use × for misses." action={<span className="pill">{score(value.checks)} / 8</span>}>
           <div className="check-list">{assessment('checks', checkpointLabels)}</div>
         </Section>
         <Section title="Permanent follow-ups" detail="Use your five saved questions. Capture each answer from memory before checking." action={<span className="pill">{score(value.followups)} / 5</span>}>
           <div className="check-list">{assessment('followups', FOLLOW_UPS)}</div>
         </Section>
       </div>
-      {hasRecallNotes(value.recallNotes) && <div className="recall-copy">
+      {(completion || hasRecallNotes(value.recallNotes)) && <div className="recall-copy">
         <button type="button" className="button secondary compact" onClick={() => void copyRecall()}>
-          <Clipboard size={15} /> Copy recall for scoring
+          <Clipboard size={15} /> {completion ? 'Copy assessment report' : 'Copy recall for scoring'}
         </button>
         {copyStatus?.id === revision.id && <span className="helper" role="status">{copyStatus.message}</span>}
       </div>}

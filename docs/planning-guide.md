@@ -18,7 +18,7 @@ Google permission lets the app find the tracker in Drive and read and write it i
 ## 2. Use the app each day
 
 1. Open **Overview → Start revision** or select a problem under **Today’s Revisions**. Overdue regular work comes first. If due work is done and time remains, the queue can offer the next eligible scheduled regular revision.
-2. Before attempting the problem, **predict your recall score from 0 to 8**. Write what comes to mind in the note field under each checkpoint, before you check the solution. A one-line trigger is enough. After checking, use these checkboxes to assess what you recalled correctly.
+2. Before attempting the problem, **predict your recall score from 0 to 8**. Write what comes to mind in the note field under each checkpoint, before you check the solution. A one-line trigger is enough. After checking, tick what you recalled correctly and use the × button to mark each miss. The checkbox and × are mutually exclusive. On save, any unchecked item counts as missed.
 
    | Checkbox | Checkpoint | Drill index for plan JSON |
    |---|---|---|
@@ -32,7 +32,7 @@ Google permission lets the app find the tracker in Drive and read and write it i
    | C8 | Edge Cases | 7 |
 
 3. Answer the five permanent interview follow-ups from your external notes. Write each answer from memory in its **Q1–Q5** note field, then tick the ones you recalled correctly. Keep the question text in your external notes. If you looked at the answer, click **Record answer viewed**. Revisit it on another day.
-4. Enter **Minutes taken**, your **Actual revision date**, and add any extra observations in **Revision notes**. You can leave the general field blank if you wrote at least one individual recall note. Use **Copy recall for scoring** to copy your checkpoint and follow-up notes before or after saving. If you finish a Monday problem on Tuesday, enter Tuesday. The app preserves Monday as the scheduled date.
+4. Enter **Minutes taken**, your **Actual revision date**, and add any extra observations in **Revision notes**. You can leave the general field blank if you wrote at least one individual recall note. Use **Copy recall for scoring** before saving to share your raw notes. Open a saved attempt and use **Copy assessment report** to share the notes with ✓ Correct and ✗ Missed beside each result. If you finish a Monday problem on Tuesday, enter Tuesday. The app preserves Monday as the scheduled date.
 5. Click **Save revision** to review the completed record or **Save & next pending** to continue. Wait for the confirmation that it saved to Google Sheets. The app calculates actual recall, follow-up score, prediction gap (predicted minus actual), early/on-time/late status, and time-limit violations. A saved 0/8 counts as completed.
 
 **Example:** You revise an overdue problem on Tuesday. You predicted 6/8, recalled 5/8 checkpoints and 3/5 follow-ups, and took 13 minutes. Save Tuesday as the actual date and note the missed items. The app shows a prediction gap of +1. For a Medium problem, 13 minutes is within its 15-minute threshold. Use your own results when logging.

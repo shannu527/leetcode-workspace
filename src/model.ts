@@ -35,9 +35,9 @@ export function hasRecallNotes(notes?: RecallNotes) {
 
 export type Draft = {
   predicted: number | null; checks: boolean[]; followups: boolean[]; minutes: number | null
-  actualDate: string; notes: string; peeked: boolean; recallNotes?: RecallNotes
+  actualDate: string; notes: string; peeked: boolean; recallNotes?: RecallNotes; markedMisses?: string[]
 }
-export type Completion = Omit<Draft, 'predicted' | 'minutes'> & { predicted: number; minutes: number; id: string; attempt: string }
+export type Completion = Omit<Draft, 'predicted' | 'minutes' | 'markedMisses'> & { predicted: number; minutes: number; id: string; attempt: string }
 export type Drill = { date: string; checkpoint: number; completed: boolean }
 export type Week = { start: string; title: string; sheetId: number; revisions: Revision[]; drill?: Drill }
 export type Tracker = { weeks: Week[]; completions: Record<string, Completion>; registrations: Registration[]; catalog: Problem[] }
