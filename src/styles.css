@@ -426,8 +426,6 @@ button.revision-row:hover { box-shadow: inset 0 0 0 1px var(--border); }
 .revision-timer > .section-head { margin: 0 auto 0 0; }
 .timer-display { font-size: 19px; font-weight: 650; font-variant-numeric: tabular-nums; }
 .coding-options { display: flex; gap: 8px; flex-wrap: wrap; }
-.transcript-draft { margin-top: 8px; padding: 8px; background: var(--subtle); border-radius: 6px; }
-.transcript-draft textarea { width: 100%; margin-bottom: 4px; resize: vertical; }
 .dictation-button { display: grid; place-items: center; width: 38px; height: 38px; border: 1px solid var(--border); border-radius: 8px; color: var(--muted); }
 .dictation-button:hover:not(:disabled), .dictation-button[aria-pressed="true"] { color: var(--accent-strong); background: var(--accent-bg); }
 .dictation-status, .dictation-message { margin-inline: 4px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }

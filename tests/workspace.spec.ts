@@ -542,12 +542,12 @@ test('partial recall counts as right and stays separately marked in history and 
   expect(assessment.partial).toEqual(['C1', 'Q1'])
 })
 
-test('dictation supports saved recall and separate post-save review notes without overwriting typed text', async ({ page, context }) => {
+test('streams dictation into notes, follows the cursor, and preserves text on interruption', async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write'])
   await page.addInitScript(() => {
     type FixtureResult = { resultIndex: number; results: { isFinal: boolean; 0: { transcript: string } }[] }
-    let abortFirstStart = true
     class FixtureRecognition {
+      phrases: { phrase: string }[] = []
       onstart?: () => void
       onresult?: (event: FixtureResult) => void
       onerror?: (event: { error: string }) => void
@@ -556,10 +556,10 @@ test('dictation supports saved recall and separate post-save review notes withou
       denied = () => this.onerror?.({ error: 'not-allowed' })
       networkFailed = () => this.onerror?.({ error: 'network' })
       start() {
-        if (abortFirstStart) {
-          abortFirstStart = false
+        if (this.phrases.length) {
+          document.documentElement.dataset.dictationHints = this.phrases.map(hint => hint.phrase).join(',')
           queueMicrotask(() => {
-            this.onerror?.({ error: 'aborted' })
+            this.onerror?.({ error: 'phrases-not-supported' })
             this.onend?.()
           })
           return
@@ -576,6 +576,7 @@ test('dictation supports saved recall and separate post-save review notes withou
         window.removeEventListener('fixture-speech-network-error', this.networkFailed)
       }
     }
+    Object.defineProperty(window, 'SpeechRecognitionPhrase', { value: class { constructor(readonly phrase: string) {} } })
     Object.defineProperty(window, 'SpeechRecognition', { value: FixtureRecognition })
   })
   await connect(page)
@@ -587,6 +588,7 @@ test('dictation supports saved recall and separate post-save review notes withou
   await checkpointNote.fill('Typed trigger.')
   await page.getByRole('button', { name: 'Dictate Checkpoint recall note' }).click()
   await expect(page.getByText('Listening…', { exact: true })).toBeVisible()
+  await expect(page.locator('html')).toHaveAttribute('data-dictation-hints', /Two Sum.*time complexity/)
   await expect(page.getByRole('button', { name: 'Complete revision', exact: true })).toBeDisabled()
   const speak = (transcript: string, isFinal: boolean) => page.evaluate(({ transcript, isFinal }) => {
     window.dispatchEvent(new CustomEvent('fixture-speech-result', {
@@ -594,15 +596,13 @@ test('dictation supports saved recall and separate post-save review notes withou
     }))
   }, { transcript, isFinal })
   await speak('Try each', false)
-  await expect(page.getByText('Try each', { exact: true })).toBeVisible()
-  await expect(checkpointNote).toHaveValue('Typed trigger.')
-  await speak('Try each pair.', true)
-  await speak('Try each pair.', true)
-  await expect(checkpointNote).toHaveValue('Typed trigger.')
+  await expect(checkpointNote).toHaveValue('Typed trigger. Try each')
+  await speak('Try every', false)
+  await expect(checkpointNote).toHaveValue('Typed trigger. Try every')
+  await speak('Try every pair.', true)
+  await speak('Try every pair.', true)
+  await expect(checkpointNote).toHaveValue('Typed trigger. Try every pair.')
   await page.getByRole('button', { name: 'Stop dictation for Checkpoint recall note' }).click()
-  await expect(page.getByRole('textbox', { name: 'Dictated text', exact: true })).toHaveValue('Try each pair.')
-  await page.getByRole('textbox', { name: 'Dictated text', exact: true }).fill('Try every pair.')
-  await page.getByRole('button', { name: 'Insert at cursor', exact: true }).click()
   await expect(checkpointNote).toHaveValue('Typed trigger. Try every pair.')
 
   await page.getByRole('radio', { name: '5', exact: true }).check()
@@ -614,22 +614,29 @@ test('dictation supports saved recall and separate post-save review notes withou
   await speak('Captured before interruption.', false)
   await page.evaluate(() => window.dispatchEvent(new Event('fixture-speech-network-error')))
   await expect(page.getByText(/Speech recognition could not reach the browser’s speech service/)).toBeVisible()
-  await expect(page.getByRole('textbox', { name: 'Dictated text', exact: true })).toHaveValue('Captured before interruption.')
-  await page.getByRole('button', { name: 'Discard', exact: true }).click()
+  const followupRecall = page.getByRole('textbox', { name: 'Q1 recall note', exact: true })
+  await expect(followupRecall).toHaveValue('Captured before interruption.')
+  await followupRecall.clear()
   await page.getByRole('button', { name: 'Dictate Q1 recall note', exact: true }).click()
   await page.getByRole('button', { name: 'Stop dictation for Q1 recall note', exact: true }).click()
 
   await page.getByRole('button', { name: 'Dictate Q1 recall note', exact: true }).click()
-  await speak('Return both indices.', true)
-  await expect(page.getByRole('textbox', { name: 'Dictated text', exact: true })).toHaveValue('Return both indices.')
+  await speak('Return both', false)
+  await expect(followupRecall).toHaveValue('Return both')
+  await followupRecall.press('Home')
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent('fixture-speech-result', {
+    detail: { resultIndex: 0, results: [
+      { 0: { transcript: 'Return both indices.' }, isFinal: true },
+      { 0: { transcript: 'First,' }, isFinal: false },
+    ] },
+  })))
+  await expect(followupRecall).toHaveValue('First, Return both indices.')
   await page.evaluate(() => window.dispatchEvent(new Event('fixture-microphone-denied')))
   await expect(page.getByText(/Microphone access is unavailable/)).toBeVisible()
-  await page.getByRole('button', { name: 'Insert at cursor', exact: true }).click()
   await expect(checkpointNote).toHaveValue('Typed trigger. Try every pair.')
   await page.getByRole('button', { name: 'Dictate Revision notes', exact: true }).click()
   await speak('Practice this tomorrow.', true)
   await page.getByRole('button', { name: 'Stop dictation for Revision notes', exact: true }).click()
-  await page.getByRole('button', { name: 'Insert at cursor', exact: true }).click()
   await expect(page.getByRole('textbox', { name: 'Revision notes', exact: true })).toHaveValue(
     'Recall trigger. Review missed items. Practice this tomorrow.')
   await page.getByRole('button', { name: 'Complete & review notes', exact: true }).click()
@@ -639,16 +646,14 @@ test('dictation supports saved recall and separate post-save review notes withou
   await reviewField.fill('After checking:')
   await page.getByRole('button', { name: 'Dictate C1. Brute Force review note' }).click()
   await speak('I omitted the distinct indices condition.', true)
-  await expect(reviewField).toHaveValue('After checking:')
+  await expect(reviewField).toHaveValue('After checking: I omitted the distinct indices condition.')
   await page.getByRole('button', { name: 'Stop dictation for C1. Brute Force review note' }).click()
-  await page.getByRole('button', { name: 'Insert at cursor', exact: true }).click()
   await page.getByRole('textbox', { name: 'Q1 review note', exact: true }).fill('Explain why duplicate values can form a pair.')
   await page.getByRole('button', { name: 'Save review notes', exact: true }).click()
   await expect(page.getByText('Review notes saved to your Google Sheet.')).toBeVisible()
   await nav(page, 'Revision History')
   await page.getByRole('button', { name: /Two Sum/ }).click()
   await expect(checkpointNote).toHaveValue('Typed trigger. Try every pair.')
-  const followupRecall = page.getByRole('textbox', { name: 'Q1 recall note', exact: true })
   const followupReview = page.getByRole('textbox', { name: 'Q1 review note', exact: true })
   const followupResult = page.getByRole('group', { name: 'Q1 recall result', exact: true })
   const recallBounds = (await followupRecall.boundingBox())!
@@ -666,9 +671,11 @@ test('dictation supports saved recall and separate post-save review notes withou
   await checkpointNote.press('ArrowRight')
   await checkpointNote.press('Control+Shift+ArrowRight')
   await page.getByRole('button', { name: 'Dictate Checkpoint recall note', exact: true }).click()
+  await speak('remind', false)
+  await expect(checkpointNote).toHaveValue('Typed remind. Try every pair.')
   await speak('reminder', true)
+  await expect(checkpointNote).toHaveValue('Typed reminder. Try every pair.')
   await page.getByRole('button', { name: 'Stop dictation for Checkpoint recall note', exact: true }).click()
-  await page.getByRole('button', { name: 'Insert at cursor', exact: true }).click()
   await expect(checkpointNote).toHaveValue('Typed reminder. Try every pair.')
   await page.getByRole('button', { name: 'Save changes', exact: true }).click()
   await expect(page.getByText('Revision updates saved to your Google Sheet.')).toBeVisible()

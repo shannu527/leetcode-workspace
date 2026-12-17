@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ChangeEvent, KeyboardEvent, SetStateAction } from 'react'
+import { flushSync } from 'react-dom'
 import { ArrowRight, Check, ChevronLeft, Clipboard, Clock3, Download, ExternalLink, FileUp, Hourglass, Info, ListChecks, Maximize2, Mic, Minimize2, Save, Search, Square, Video, X } from 'lucide-react'
 import { combinedCatalog, searchCatalog } from './catalog'
 import {
@@ -20,6 +21,35 @@ function PartialRecallIcon() {
     <circle cx="10" cy="10" r="7.5" fill="none" stroke="currentColor" strokeWidth="1.8" />
   </svg>
 }
+
+type NoteSelection = { start: number; end: number }
+type InterimSpan = NoteSelection & { caret: number }
+
+function writeSpeech(editor: HTMLTextAreaElement, text: string, update: (value: string) => void, interim?: InterimSpan): InterimSpan | undefined {
+  const { value, selectionStart, selectionEnd, maxLength } = editor
+  const { start, end } = interim ?? { start: selectionStart, end: selectionEnd }
+  const before = value.slice(0, start)
+  const after = value.slice(end)
+  const prefix = before && !/[\s([{]$/.test(before) && !/^[.,;:!?)]/.test(text) ? ' ' : ''
+  const suffix = after && !/^[\s.,;:!?)]/.test(after) ? ' ' : ''
+  const room = maxLength - before.length - after.length - prefix.length - suffix.length
+  const spoken = text.slice(0, Math.max(0, room)).trimEnd()
+  if (!spoken) return interim
+
+  const insertion = prefix + spoken + suffix
+  const caret = start + prefix.length + spoken.length
+  const followSpeech = !interim || selectionStart === interim.caret && selectionEnd === interim.caret
+  const nextValue = before + insertion + after
+  const shiftSelection = (offset: number) => offset <= start ? offset : offset >= end ? offset + nextValue.length - value.length : caret
+  // Commit the controlled value before repositioning the cursor so React preserves subsequent typing.
+  if (nextValue !== value) flushSync(() => update(nextValue))
+  editor.setSelectionRange(followSpeech ? caret : shiftSelection(selectionStart), followSpeech ? caret : shiftSelection(selectionEnd))
+  if (followSpeech && caret === nextValue.length) editor.scrollTop = editor.scrollHeight
+  return { start, end: start + insertion.length, caret }
+}
+
+const codingVocabulary = ['brute force', 'time complexity', 'space complexity', 'Big O', 'O(n log n)', 'O(n squared)',
+  'monotonic stack', 'hash map', 'binary search', 'two pointers', 'sliding window', 'edge cases']
 
 export function Recall({
   revision, completion, review, draft, change, save, saveProgress, saveReview, marksChanged, timer, toggleTimer, busy, canSave, index, total, back,
@@ -45,11 +75,11 @@ export function Recall({
     note.trim() ? [checkpointLabels[i] + ': ' + note] : []).join('\n\n')
   const reviewNotes = draft.review?.notes ?? review?.notes ?? emptyRecallNotes()
   const voice = useDictation()
-  const [transcripts, setTranscripts] = useState<Record<string, string>>({})
-  const [selections, setSelections] = useState<Record<string, { start: number; end: number }>>({})
+  const selections = useRef<Record<string, NoteSelection>>({})
+  const dictationEditor = useRef<HTMLTextAreaElement>(undefined)
   const [expanded, setExpanded] = useState<Record<string, boolean>>({})
   const noteDrag = useRef<{ pointer: number; startY: number; height: number; direction: number; note: HTMLTextAreaElement }>(undefined)
-  const writingDisabled = busy || !canSave || Boolean(voice.state) || Object.values(transcripts).some(text => text.trim())
+  const writingDisabled = busy || !canSave || Boolean(voice.state)
   function resizeControl(field: string, label: string) {
     return <button type="button" className="dictation-button"
       aria-label={(expanded[field] ? 'Shrink ' : 'Expand ') + label} aria-expanded={Boolean(expanded[field])}
@@ -98,20 +128,26 @@ export function Recall({
   }
   function noteEditor(field: string, label: string, note: string, disabled: boolean, update: (transform: (value: string) => string) => void, maxLength = RECALL_NOTE_LIMIT, rows = 2) {
     const microphone = voice.state?.field === field ? voice.state : undefined
-    const transcript = transcripts[field] ?? ''
-    const combined = (previous: string, text: string) => previous + (previous && !/\s$/.test(previous) ? ' ' : '') + text
-    const selection = selections[field] ?? { start: note.length, end: note.length }
-    const before = note.slice(0, selection.start)
-    const after = note.slice(selection.end)
-    const inserted = combined(before, transcript.trim())
-    const nextNote = inserted + (after && !/^[\s.,;:!?)]/.test(after) ? ' ' : '') + after
-    const setTranscript = (text: string) => setTranscripts(current => ({ ...current, [field]: text }))
     const dictate = () => {
       if (microphone) { voice.stop(); return }
-      voice.start(field, text => {
-        setTranscripts(current => ({ ...current, [field]: combined(current[field] ?? '', text) }))
-        change(current => current)
-      })
+      const editor = document.getElementById(field) as HTMLTextAreaElement | null
+      if (!editor) return
+      const selection = selections.current[field] ?? { start: note.length, end: note.length }
+      editor.focus({ preventScroll: true })
+      editor.setSelectionRange(selection.start, selection.end)
+      dictationEditor.current = editor
+
+      let interim: InterimSpan | undefined
+      voice.start(field, (finalText, interimText) => {
+        if (dictationEditor.current !== editor) return
+        const apply = (text: string) => update(() => text)
+        if (finalText) {
+          writeSpeech(editor, finalText, apply, interim)
+          interim = undefined
+        }
+        if (interimText) interim = writeSpeech(editor, interimText, apply, interim)
+        selections.current[field] = { start: editor.selectionStart, end: editor.selectionEnd }
+      }, [revision.name, ...codingVocabulary])
     }
     return <>
       <div className={'recall-note-entry' + (field === 'checkpoint-recall' ? ' checkpoint-recall-entry' : '')}>
@@ -122,9 +158,17 @@ export function Recall({
             maxLength={maxLength} readOnly={disabled} value={note}
             onSelect={event => {
               const { selectionStart: start, selectionEnd: end } = event.currentTarget
-              setSelections(current => ({ ...current, [field]: { start, end } }))
+              selections.current[field] = { start, end }
             }}
-            onChange={event => { const text = event.target.value; update(() => text) }} />
+            onChange={event => {
+              const { value: text, selectionStart: start, selectionEnd: end } = event.currentTarget
+              if (microphone) {
+                dictationEditor.current = undefined
+                voice.stop()
+              }
+              selections.current[field] = { start, end }
+              update(() => text)
+            }} />
           {(['bottom', 'top', 'left', 'right'] as const).map(edge => <div key={edge} className={'note-resize-edge edge-' + edge} aria-hidden="true"
             onPointerDown={event => {
               if (event.button !== 0 || !event.isPrimary) return
@@ -154,29 +198,9 @@ export function Recall({
           {resizeControl(field, label)}
         </div>
       </div>
-      {transcript && <div className="transcript-draft">
-        <label className="note-label" htmlFor={'transcript-' + field}>Dictated text</label>
-        <textarea id={'transcript-' + field} rows={2} value={transcript} readOnly={Boolean(microphone)}
-          onChange={event => setTranscript(event.target.value)} />
-        <div className="form-actions">
-          <button type="button" className="button secondary compact" disabled={Boolean(microphone)} onClick={() => setTranscript('')}>Discard</button>
-          <button type="button" className="button primary compact"
-            disabled={disabled || Boolean(microphone) || !transcript.trim() || nextNote.length > maxLength}
-            onClick={() => {
-              update(() => nextNote)
-              setTranscript('')
-              const editor = document.getElementById(field) as HTMLTextAreaElement | null
-              requestAnimationFrame(() => {
-                editor?.focus()
-                editor?.setSelectionRange(inserted.length, inserted.length)
-              })
-            }}>Insert at cursor</button>
-        </div>
-        {nextNote.length > maxLength && <p className="helper">Shorten the dictated text to fit this note.</p>}
-      </div>}
       {microphone && <div className="dictation-status">
         <span role="status">{microphone.phase === 'listening' ? 'Listening…' : microphone.phase === 'starting' ? 'Starting microphone…' : 'Finishing…'}</span>
-        {microphone.interim && <p>{microphone.interim}</p>}
+        {note.length >= maxLength && <p>This note has reached its character limit.</p>}
       </div>}
       {voice.message?.field === field && <p className="dictation-message" role="status">{voice.message.text}</p>}
     </>
