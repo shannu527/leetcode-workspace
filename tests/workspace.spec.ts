@@ -546,6 +546,7 @@ test('streams dictation into notes, follows the cursor, and preserves text on in
   await context.grantPermissions(['clipboard-read', 'clipboard-write'])
   await page.addInitScript(() => {
     type FixtureResult = { resultIndex: number; results: { isFinal: boolean; 0: { transcript: string } }[] }
+    let listeningSessions = 0
     class FixtureRecognition {
       static async available() { return 'available' }
       processLocally = false
@@ -569,6 +570,7 @@ test('streams dictation into notes, follows the cursor, and preserves text on in
           return
         }
         document.documentElement.dataset.speechMode = this.processLocally ? 'local' : 'browser'
+        document.documentElement.dataset.listeningSessions = String(++listeningSessions)
         window.addEventListener('fixture-speech-result', this.result)
         window.addEventListener('fixture-microphone-denied', this.denied)
         window.addEventListener('fixture-speech-network-error', this.networkFailed)
@@ -593,10 +595,11 @@ test('streams dictation into notes, follows the cursor, and preserves text on in
   await nav(page, 'Quick Revision')
   const checkpointNote = page.getByRole('textbox', { name: 'Checkpoint recall note', exact: true })
   const reviewField = page.getByRole('textbox', { name: 'C1. Brute Force review note', exact: true })
+  const recognitionReady = (session: number) => expect(page.locator('html')).toHaveAttribute('data-listening-sessions', String(session))
   await expect(checkpointNote).toBeEditable()
   await checkpointNote.fill('Typed trigger.')
   await page.getByRole('button', { name: 'Dictate Checkpoint recall note' }).click()
-  await expect(page.getByText('Listening…', { exact: true })).toBeVisible()
+  await recognitionReady(1)
   await expect(page.locator('html')).toHaveAttribute('data-speech-mode', 'local')
   await expect(page.locator('html')).toHaveAttribute('data-dictation-hints', /Two Sum.*time complexity/)
   await expect(page.getByRole('button', { name: 'Complete revision', exact: true })).toBeDisabled()
@@ -621,9 +624,10 @@ test('streams dictation into notes, follows the cursor, and preserves text on in
   await expect(reviewField).toBeEditable()
 
   await page.getByRole('button', { name: 'Dictate Q1 recall note', exact: true }).click()
+  await recognitionReady(2)
   await speak('Captured before interruption.', false)
   await page.evaluate(() => window.dispatchEvent(new Event('fixture-speech-network-error')))
-  await expect(page.getByText('Listening…', { exact: true })).toBeVisible()
+  await recognitionReady(3)
   await expect(page.locator('html')).toHaveAttribute('data-speech-mode', 'browser')
   const followupRecall = page.getByRole('textbox', { name: 'Q1 recall note', exact: true })
   await expect(followupRecall).toHaveValue('Captured before interruption.')
@@ -631,9 +635,9 @@ test('streams dictation into notes, follows the cursor, and preserves text on in
   await expect(followupRecall).toHaveValue('Captured before interruption. Continued after reconnecting.')
   await followupRecall.clear()
   await page.evaluate(() => window.dispatchEvent(new Event('fixture-speech-silence')))
-  await expect(page.getByText('Listening…', { exact: true })).toBeVisible()
+  await recognitionReady(4)
   await page.evaluate(() => window.dispatchEvent(new Event('fixture-speech-ended')))
-  await expect(page.getByText('Listening…', { exact: true })).toBeVisible()
+  await recognitionReady(5)
 
   await speak('Return both', false)
   await expect(followupRecall).toHaveValue('Return both')
@@ -649,6 +653,7 @@ test('streams dictation into notes, follows the cursor, and preserves text on in
   await expect(page.getByText(/Microphone access is unavailable/)).toBeVisible()
   await expect(checkpointNote).toHaveValue('Typed trigger. Try every pair.')
   await page.getByRole('button', { name: 'Dictate Revision notes', exact: true }).click()
+  await recognitionReady(6)
   await speak('Practice this tomorrow.', true)
   await page.getByRole('button', { name: 'Stop dictation for Revision notes', exact: true }).click()
   await expect(page.getByRole('textbox', { name: 'Revision notes', exact: true })).toHaveValue(
@@ -659,6 +664,7 @@ test('streams dictation into notes, follows the cursor, and preserves text on in
 
   await reviewField.fill('After checking:')
   await page.getByRole('button', { name: 'Dictate C1. Brute Force review note' }).click()
+  await recognitionReady(7)
   await speak('I omitted the distinct indices condition.', true)
   await expect(reviewField).toHaveValue('After checking: I omitted the distinct indices condition.')
   await page.getByRole('button', { name: 'Stop dictation for C1. Brute Force review note' }).click()
@@ -685,7 +691,7 @@ test('streams dictation into notes, follows the cursor, and preserves text on in
   await checkpointNote.press('ArrowRight')
   await checkpointNote.press('Control+Shift+ArrowRight')
   await page.getByRole('button', { name: 'Dictate Checkpoint recall note', exact: true }).click()
-  await expect(page.getByText('Listening…', { exact: true })).toBeVisible()
+  await recognitionReady(8)
   await speak('remind', false)
   await expect(checkpointNote).toHaveValue('Typed remind. Try every pair.')
   await speak('reminder', true)
