@@ -168,9 +168,18 @@
 .connection-details dd { font-weight: 600; }
 .data-table[aria-label="Example catalog entry"] { margin-bottom: 8px; }
 
-.main-content:has(> .recall-form) { padding-top: 6px; }
+.main-content:has(> .recall-form) { display: flex; flex-direction: column; padding-top: 6px; }
 :root[data-theme="night"] .main-content:has(> .recall-form) { --content-border: #747474; }
 .recall-page-heading { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-height: 31px; }
+.recall-page-heading.has-dictation {
+  position: sticky; top: var(--topbar-height); z-index: 6; padding-block: 3px; background: var(--background);
+}
+.recall-heading-actions, .recall-dictation { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.recall-heading-actions:empty { display: none; }
+.dictation-target-label { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--muted); font-size: 12px; }
+.recall-dictation .button { flex: none; }
+.recall-dictation .button[aria-pressed="true"] { border-color: var(--content-accent); background: var(--content-selected); color: var(--content-selected-ink); }
+.has-dictation + .recall-form textarea { scroll-margin-top: 130px; }
 .recall-title { display: flex; align-items: baseline; flex-wrap: wrap; gap: 5px 9px; min-width: 0; }
 .recall-title h1, .recall-title > span { color: var(--muted); }
 .recall-title h2 { font-size: 25px; line-height: 31px; font-weight: 700; overflow-wrap: anywhere; }
@@ -400,19 +409,16 @@
     background: radial-gradient(circle, var(--content-accent) 44%, transparent 47%);
   }
   @media (hover: hover) and (pointer: fine) {
-    .checkpoint-item .point-note .note-tools,
-    .followup-list .note-tools .dictation-button:not([aria-pressed]) { opacity: 0; }
-    .checkpoint-item .point-note:is(:hover, :focus-within, :has(.note-expanded)) .note-tools,
-    .followup-list .point-note:is(:hover, :focus-within, :has(.note-expanded)) .dictation-button:not([aria-pressed]) { opacity: 1; }
+    .recall-item .point-note .note-tools { opacity: 0; }
+    .recall-item .point-note:is(:hover, :focus-within, :has(.note-expanded)) .note-tools { opacity: 1; }
   }
   .followup-list:has(.recall-item:nth-child(4)):not(:has(.note-expanded)) { max-height: 159px; overflow: auto; scrollbar-width: thin; }
-  .followup-list .point-notes { min-height: 45px; }
+  .followup-list .point-notes { min-height: 52px; }
   .followup-list .check-option { color: var(--ink); }
   .followup-list .recall-result .result-choice { font-size: 12px; gap: 4px; }
   .followup-list .result-choice::before { width: 14px; height: 14px; }
   .followup-list .recall-note-entry textarea { min-height: 38px; font-size: 13px; line-height: 16px; }
   .followup-list .point-note .note-tools { display: grid; }
-  .followup-list .note-tools .dictation-button[aria-pressed] { border-color: var(--content-rule); }
   .revision-coding .coding-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; }
   .revision-coding .coding-options .result-choice {
     color: var(--ink); background: transparent; border: 0; padding: 3px 8px; font-size: 13px; gap: 10px;
@@ -432,6 +438,8 @@
   .rates-grid { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); }
 }
 @media (max-width: 720px) {
+  .recall-page-heading.has-dictation { flex-wrap: wrap; }
+  .has-dictation .recall-heading-actions { width: 100%; justify-content: flex-end; }
   .daily-queues, .rates-grid, .register-grid, .planning-grid, .settings-grid { grid-template-columns: minmax(0, 1fr); }
   .plan-days { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .plan-days section:nth-child(5) { border-left: 0; }

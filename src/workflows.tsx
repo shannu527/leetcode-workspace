@@ -39,6 +39,9 @@ function RevisionIcon({ name, size }: { name: keyof typeof revisionIconPaths; si
 }
 
 type NoteSelection = { start: number; end: number }
+type NoteUpdate = (transform: (value: string) => string) => void
+type DictationTarget = { field: string; label: string }
+const checkpointTarget: DictationTarget = { field: 'checkpoint-recall', label: 'Checkpoint recall note' }
 type InterimSpan = NoteSelection & { caret: number }
 type LiveNote = { editor: HTMLTextAreaElement; interim?: InterimSpan; editedInterim: boolean }
 type NoteBuffer = { value: string; selection: NoteSelection; maxLength: number; scrollToEnd: boolean }
@@ -109,6 +112,10 @@ export function Recall({
   const recallPreview = useRef<HTMLDivElement>(null)
   const reviewNotes = draft.review?.notes ?? review?.notes ?? emptyRecallNotes()
   const voice = useDictation()
+  const [dictationTarget, setDictationTarget] = useState(checkpointTarget)
+  const [recordingTarget, setRecordingTarget] = useState(checkpointTarget)
+  const noteUpdates = new Map<string, NoteUpdate>([[checkpointTarget.field, updateCheckpointRecall]])
+  const displayedTarget = voice.state ? recordingTarget : dictationTarget
   const selections = useRef<Record<string, NoteSelection>>({})
   const dictationEditor = useRef<LiveNote>(undefined)
   const [expanded, setExpanded] = useState<Record<string, boolean>>({})
@@ -186,40 +193,48 @@ export function Recall({
       setCopyStatus({ id: revision.id, message: 'Clipboard unavailable. You can select and copy your notes.' })
     }
   }
-  function noteEditor(field: string, label: string, note: string, disabled: boolean, update: (transform: (value: string) => string) => void,
-    { maxLength = RECALL_NOTE_LIMIT, rows = 2, dictation = true }: { maxLength?: number; rows?: number; dictation?: boolean } = {}) {
+  function toggleDictation() {
+    if (voice.state) { voice.stop(); return }
+    const { field } = dictationTarget
+    const update = noteUpdates.get(field)
+    if (!update) return
+    if (field === checkpointTarget.field && reviewingHighlights) flushSync(() => setReviewHighlightMode(false))
+    const editor = document.getElementById(field)
+    if (!(editor instanceof HTMLTextAreaElement) || editor.readOnly) return
+
+    const selection = selections.current[field] ?? { start: editor.value.length, end: editor.value.length }
+    editor.focus({ preventScroll: true })
+    editor.setSelectionRange(selection.start, selection.end)
+    const live: LiveNote = { editor, editedInterim: false }
+    dictationEditor.current = live
+    setRecordingTarget(dictationTarget)
+    voice.start(field, (finalText, interimText) => {
+      if (dictationEditor.current !== live) return
+      const buffer: NoteBuffer = {
+        value: editor.value, maxLength: editor.maxLength, scrollToEnd: false,
+        selection: { start: editor.selectionStart, end: editor.selectionEnd },
+      }
+      if (finalText) {
+        if (!live.editedInterim) writeSpeech(buffer, finalText, live.interim)
+        live.interim = undefined
+        live.editedInterim = false
+      }
+      if (interimText && !live.editedInterim) live.interim = writeSpeech(buffer, interimText, live.interim)
+      // Apply the confirmed words and live preview together before moving the caret.
+      const { value, selection } = buffer
+      if (value !== editor.value) flushSync(() => update(() => value))
+      if (editor.selectionStart !== selection.start || editor.selectionEnd !== selection.end) {
+        editor.setSelectionRange(selection.start, selection.end)
+      }
+      if (buffer.scrollToEnd) editor.scrollTop = editor.scrollHeight
+      selections.current[field] = selection
+    }, [revision.name, ...codingVocabulary])
+  }
+
+  function noteEditor(field: string, label: string, note: string, disabled: boolean, update: NoteUpdate,
+    { maxLength = RECALL_NOTE_LIMIT, rows = 2 }: { maxLength?: number; rows?: number } = {}) {
     const microphone = voice.state?.field === field ? voice.state : undefined
-    const dictate = () => {
-      if (microphone) { voice.stop(); return }
-      const editor = document.getElementById(field) as HTMLTextAreaElement | null
-      if (!editor) return
-      const selection = selections.current[field] ?? { start: note.length, end: note.length }
-      editor.focus({ preventScroll: true })
-      editor.setSelectionRange(selection.start, selection.end)
-      const live: LiveNote = { editor, editedInterim: false }
-      dictationEditor.current = live
-      voice.start(field, (finalText, interimText) => {
-        if (dictationEditor.current !== live) return
-        const buffer: NoteBuffer = {
-          value: editor.value, maxLength: editor.maxLength, scrollToEnd: false,
-          selection: { start: editor.selectionStart, end: editor.selectionEnd },
-        }
-        if (finalText) {
-          if (!live.editedInterim) writeSpeech(buffer, finalText, live.interim)
-          live.interim = undefined
-          live.editedInterim = false
-        }
-        if (interimText && !live.editedInterim) live.interim = writeSpeech(buffer, interimText, live.interim)
-        // Apply the confirmed words and live preview together before moving the caret.
-        const { value, selection } = buffer
-        if (value !== editor.value) flushSync(() => update(() => value))
-        if (editor.selectionStart !== selection.start || editor.selectionEnd !== selection.end) {
-          editor.setSelectionRange(selection.start, selection.end)
-        }
-        if (buffer.scrollToEnd) editor.scrollTop = editor.scrollHeight
-        selections.current[field] = selection
-      }, [revision.name, ...codingVocabulary])
-    }
+    noteUpdates.set(field, update)
     return <>
       <div className={'recall-note-entry' + (field === 'checkpoint-recall' ? ' checkpoint-recall-entry' : '') + (expanded[field] ? ' note-expanded' : '')}>
         {field === 'checkpoint-recall' && <label className="note-label" htmlFor={field}>Recall note</label>}
@@ -230,6 +245,9 @@ export function Recall({
           <textarea id={field} ref={field === 'review-C1' ? firstReviewNote : undefined} rows={expanded[field] ? rows + 6 : rows}
             aria-label={label} placeholder={field === 'checkpoint-recall' ? 'Explain your full approach, from brute force to edge cases.' : field === 'general' ? 'Additional observations' : field.startsWith('review') ? 'Correction or missed point' : 'Recall note'}
             maxLength={maxLength} readOnly={disabled} value={note}
+            onFocus={() => {
+              if (dictationTarget.field !== field) setDictationTarget({ field, label })
+            }}
             onScroll={event => {
               if (field === 'checkpoint-recall' && recallPreview.current) recallPreview.current.scrollTop = event.currentTarget.scrollTop
             }}
@@ -281,14 +299,6 @@ export function Recall({
           {field === 'checkpoint-recall' && <button type="button" className="dictation-button" aria-label="Highlight recall note"
             disabled={disabled || Boolean(voice.state) || !note.trim()} onClick={reviewHighlights}>
             <Pencil size={16} aria-hidden="true" /> Highlight
-          </button>}
-          {dictation && voice.available && <button type="button" className="dictation-button"
-            aria-label={(microphone ? 'Stop dictation for ' : 'Dictate ') + label}
-            aria-pressed={Boolean(microphone)} title={microphone ? 'Stop dictation' : 'Dictate note'}
-            disabled={disabled || Boolean(voice.state && !microphone) || microphone?.phase === 'stopping'}
-            onClick={dictate}>
-            {microphone ? <Square size={15} aria-hidden="true" /> : <Mic size={17} aria-hidden="true" />}
-            {field === 'checkpoint-recall' && (microphone ? 'Stop' : 'Dictate')}
           </button>}
           {resizeControl(field, label)}
         </div>
@@ -363,8 +373,7 @@ export function Recall({
         </div>}
         <div className="point-note">
           <label className="note-label" htmlFor={'review-' + point}>Review note</label>
-          {noteEditor('review-' + point, label + ' review note', reviewNotes[noteKind][i], busy || (!completion && value.predicted === null), updateReview,
-            { rows: 1, dictation: kind === 'followups' })}
+          {noteEditor('review-' + point, label + ' review note', reviewNotes[noteKind][i], locked, updateReview, { rows: 1 })}
         </div>
         <fieldset className={'recall-result' + state} aria-label={label + ' recall result'}>
           <legend className="note-label">Recall result</legend>
@@ -390,7 +399,7 @@ export function Recall({
   })
 
   return <>
-    <div className="recall-page-heading">
+    <div className={'recall-page-heading' + (voice.available ? ' has-dictation' : '')}>
       <div className="recall-title"><h1>Quick Revision</h1><span aria-hidden="true">/</span>
         <div className="revision-info" onBlur={event => {
           if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setShowRevisionInfo(false)
@@ -422,7 +431,18 @@ export function Recall({
           </div>}
         </div>
       </div>
-      {completion && <CompletionStatus revision={revision} completion={completion} />}
+      <div className="recall-heading-actions">
+        {completion && <CompletionStatus revision={revision} completion={completion} />}
+        {voice.available && <div className="recall-dictation">
+          <span className="dictation-target-label">{displayedTarget.label.replace(/^Q(?=[1-5] )/, 'F')}</span>
+          <button type="button" className="button secondary" aria-label={(voice.state ? 'Stop dictation for ' : 'Dictate ') + displayedTarget.label}
+            aria-pressed={Boolean(voice.state)} disabled={voice.state ? voice.state.phase === 'stopping' : locked}
+            onMouseDown={event => event.preventDefault()} onClick={toggleDictation}>
+            {voice.state ? <Square size={15} aria-hidden="true" /> : <Mic size={17} aria-hidden="true" />}
+            {voice.state ? 'Stop' : 'Dictate'}
+          </button>
+        </div>}
+      </div>
     </div>
     <form id="revision-form" onSubmit={event => {
       event.preventDefault()
