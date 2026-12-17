@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ChangeEvent, KeyboardEvent, SetStateAction } from 'react'
-import { ArrowRight, Check, ChevronLeft, Clipboard, Clock3, Download, ExternalLink, FileUp, Info, ListChecks, Maximize2, Mic, Minimize2, Save, Search, Square, Video, X } from 'lucide-react'
+import { ArrowRight, Check, ChevronLeft, Clipboard, Clock3, Download, ExternalLink, FileUp, Hourglass, Info, ListChecks, Maximize2, Mic, Minimize2, Save, Search, Square, Video, X } from 'lucide-react'
 import { combinedCatalog, searchCatalog } from './catalog'
 import {
   type Completion, type Draft, type Problem, type Registration, type Revision, type SavedReview, type SavedTimer, type Tracker,
@@ -284,7 +284,10 @@ export function Recall({
         <CompletionStatus revision={revision} completion={completion} />
       </div>
       {!completion && <Section title="Revision timer" className="revision-timer">
-        <span aria-hidden="true">⏱️</span><span className="timer-display" role="timer" aria-label="Elapsed time">{elapsedLabel}</span>
+        <Hourglass size={18} aria-hidden="true">
+          <path d="M12 17h.01 M12 20h.01" />
+        </Hourglass>
+        <span className="timer-display" role="timer" aria-label="Elapsed time">{elapsedLabel}</span>
         <button type="button" className="button secondary" disabled={busy || !canSave} onClick={toggleTimer}>
           {activeTimer ? 'Pause timer' : timer ? 'Resume timer' : 'Start timer'}
         </button>
