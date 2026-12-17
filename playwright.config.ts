@@ -1,6 +1,7 @@
 import { defineConfig, devices } from '@playwright/test'
 export default defineConfig({
   testDir: 'tests', testMatch: '**/*.spec.ts', fullyParallel: true, workers: 2,
+  reporter: process.env.GITHUB_ACTIONS ? [['list'], ['github']] : 'list',
   use: {
     ...devices['Desktop Chrome'], baseURL: process.env.PLAYWRIGHT_TEST_BASE_URL ?? 'http://localhost:5173/leetcode-workspace/',
     launchOptions: { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE },
