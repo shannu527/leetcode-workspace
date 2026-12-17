@@ -70,16 +70,35 @@ export type Draft = {
   actualDate: string; notes: string; peeked: boolean; recallNotes?: RecallNotes; markedMisses?: string[]; partial?: string[]; review?: ReviewDraft
   codingResult?: CodingResult
 }
-export type Completion = Omit<Draft, 'predicted' | 'minutes' | 'markedMisses' | 'review'> & { predicted: number; minutes: number; id: string; attempt: string }
+export type Completion = Omit<Draft, 'predicted' | 'minutes' | 'markedMisses' | 'review'> & { predicted: number; minutes: number; id: string; attempt: string; revisionTiming?: RevisionTiming }
 export type AssessmentMarks = Pick<Draft, 'checks' | 'followups' | 'partial' | 'codingResult'>
 export type Drill = { date: string; checkpoint: number; completed: boolean }
 export type Week = { start: string; title: string; sheetId: number; revisions: Revision[]; drill?: Drill }
 export type SavedProgress = { version: string; draft: Draft }
-export type RevisionTimer = { elapsedMs: number; startedAt: number | null }
+export const REVISION_STAGES = { recall: 'Recall checkpoints', coding: 'Coding', followups: 'Follow-ups' } as const
+export type RevisionStage = keyof typeof REVISION_STAGES
+export type RevisionStageTimes = Record<RevisionStage, number>
+export type RevisionTiming = { elapsedMs: number; stages: RevisionStageTimes }
+export type RevisionTimer = {
+  elapsedMs: number; startedAt: number | null; stopped?: boolean
+  stage?: { active: RevisionStage; times: RevisionStageTimes }
+}
 export type SavedTimer = RevisionTimer & { version: string }
 export const timerElapsed = (timer: RevisionTimer, now = Date.now()) =>
   timer.elapsedMs + (timer.startedAt === null ? 0 : Math.max(0, now - timer.startedAt))
 export const timerMinutes = (timer: RevisionTimer, now = Date.now()) => Math.ceil(timerElapsed(timer, now) / 60000) || null
+export function timerStageTimes(timer?: RevisionTimer, now = Date.now()): RevisionStageTimes {
+  if (!timer?.stage) return { recall: 0, coding: 0, followups: 0 }
+  const { active, times } = timer.stage
+  return { ...times, [active]: times[active] + timerElapsed(timer, now) - timer.elapsedMs }
+}
+export function validRevisionTiming(value: unknown): value is RevisionTiming {
+  if (!value || typeof value !== 'object') return false
+  const { elapsedMs, stages } = value as RevisionTiming
+  if (!Number.isSafeInteger(elapsedMs) || elapsedMs < 0 || !stages || typeof stages !== 'object') return false
+  const times = [stages.recall, stages.coding, stages.followups]
+  return times.every(time => Number.isSafeInteger(time) && time >= 0) && times.reduce((sum, time) => sum + time, 0) <= elapsedMs
+}
 export type Tracker = {
   timers?: Record<string, SavedTimer>; assessmentVersions?: Record<string, string>; assessmentOrder?: Record<string, number>; detailVersions?: Record<string, string>
   progress?: Record<string, SavedProgress>; weeks: Week[]; completions: Record<string, Completion>

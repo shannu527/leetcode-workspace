@@ -27,6 +27,12 @@ export function moveRecallHighlights(before: string, after: string, ranges: Reca
   })
 }
 
+export function HighlightedRecall({ text, ranges }: { text: string; ranges: RecallHighlight[] }) {
+  return <>{ranges.map(([start, end], index) => <Fragment key={start}>
+    {text.slice(index ? ranges[index - 1][1] : 0, start)}<mark>{text.slice(start, end)}</mark>
+  </Fragment>)}{text.slice(ranges.at(-1)?.[1] ?? 0)}</>
+}
+
 export function RecallHighlighter({ text, ranges, disabled, change, edit }: {
   text: string; ranges: RecallHighlight[]; disabled: boolean; change: (ranges: RecallHighlight[]) => void; edit: () => void
 }) {
@@ -78,9 +84,7 @@ export function RecallHighlighter({ text, ranges, disabled, change, edit }: {
       </div>
     </div>
     <div className="highlighted-recall-note" ref={note} role="region" aria-label="Recall note highlights" tabIndex={0}>
-      {ranges.map(([start, end], index) => <Fragment key={start}>
-        {text.slice(index ? ranges[index - 1][1] : 0, start)}<mark>{text.slice(start, end)}</mark>
-      </Fragment>)}{text.slice(ranges.at(-1)?.[1] ?? 0)}
+      <HighlightedRecall text={text} ranges={ranges} />
     </div>
     {feedback && <p className="helper" role="status">{feedback}</p>}
   </div>

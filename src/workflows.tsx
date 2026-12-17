@@ -1,16 +1,16 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ChangeEvent, KeyboardEvent, SetStateAction } from 'react'
 import { flushSync } from 'react-dom'
-import { ArrowRight, Check, ChevronLeft, Clipboard, Clock3, Download, ExternalLink, FileUp, Highlighter, Hourglass, Info, ListChecks, Maximize2, Mic, Minimize2, Save, Search, Square, Video, X } from 'lucide-react'
+import { ArrowRight, Calendar, CalendarRange, Check, ChevronDown, ChevronLeft, Clipboard, ClipboardList, CodeXml, Download, ExternalLink, FastForward, Files, FileText, FileUp, Info, ListChecks, Maximize2, MessageSquare, Mic, Minimize2, Pencil, Play, PlusCircle, RotateCw, Save, Search, Square, SquareCheck, Target, X } from 'lucide-react'
 import { combinedCatalog, searchCatalog } from './catalog'
 import {
-  type Completion, type Draft, type Problem, type RecallHighlight, type Registration, type Revision, type SavedReview, type SavedTimer, type Tracker,
+  type Completion, type Draft, type Problem, type RecallHighlight, type Registration, type Revision, type RevisionStage, type SavedReview, type SavedTimer, type Tracker,
   activeRevisions, addDays, aggregate, CHECKPOINTS, CHECKPOINT_RECALL_LIMIT, CODING_RESULTS, type CodingResult, dateLabel, dateRange, dateValid, daysOf, emptyRecallNotes, FOLLOW_UPS, hasRecallNotes, isSlow, RECALL_NOTE_LIMIT,
-  mockCandidate, pending, RECALL_HIGHLIGHT_LIMIT, recallPoint, recommendations, score, timerElapsed, timerMinutes, todayAt, tracked, validatePlan, weakest,
+  mockCandidate, pending, RECALL_HIGHLIGHT_LIMIT, recallPoint, recommendations, REVISION_STAGES, score, timerElapsed, timerMinutes, timerStageTimes, todayAt, tracked, validatePlan, weakest,
 } from './model'
-import { CompletionStatus, DifficultyLabel, Empty, format, Notice, RevisionRow, Section } from './ui'
+import { CompletionStatus, DataTable, DifficultyLabel, Empty, format, Notice, ProblemName, Section } from './ui'
 import { useDictation } from './dictation'
-import { addRecallHighlight, moveRecallHighlights, RecallHighlighter } from './recall-highlights'
+import { addRecallHighlight, moveRecallHighlights, HighlightedRecall, RecallHighlighter } from './recall-highlights'
 
 export function freshDraft(date = todayAt()): Draft {
   return { predicted: null, checks: Array<boolean>(8).fill(false), followups: Array<boolean>(5).fill(false), minutes: null, notes: '', actualDate: date, peeked: false }
@@ -20,6 +20,21 @@ function PartialRecallIcon() {
   return <svg className="partial-icon" width="18" height="18" viewBox="0 0 20 20" aria-hidden="true">
     <path d="M10 2.5a7.5 7.5 0 0 0 0 15Z" fill="currentColor" />
     <circle cx="10" cy="10" r="7.5" fill="none" stroke="currentColor" strokeWidth="1.8" />
+  </svg>
+}
+
+const revisionIconPaths = {
+  stopwatch: 'M12 5V2.5M9 2.5h6m3 4 2-2m-8 9v-4',
+  prediction: 'M2.5 15h4v7h-4zm7-6h4v13h-4zm7-6h4v19h-4z',
+  pause: 'M8 5v14m8-14v14',
+  target: 'M20.4 9a9 9 0 1 1-5.4-5.4m2.6 7.2a6 6 0 1 1-4.4-4.4M12 12l8.5-8.5m-1.2-.3 2.6-1-1 2.6',
+}
+
+function RevisionIcon({ name, size }: { name: keyof typeof revisionIconPaths; size: number }) {
+  return <svg className="revision-outline-icon" aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none"
+    stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round">
+    {name === 'stopwatch' && <circle cx="12" cy="13.5" r="8.5" />}
+    <path d={revisionIconPaths[name]} />
   </svg>
 }
 
@@ -53,11 +68,19 @@ function writeSpeech(buffer: NoteBuffer, text: string, interim?: InterimSpan): I
 const codingVocabulary = ['brute force', 'time complexity', 'space complexity', 'Big O', 'O(n log n)', 'O(n squared)',
   'monotonic stack', 'hash map', 'binary search', 'two pointers', 'sliding window', 'edge cases']
 
+function duration(ms: number) {
+  const seconds = Math.floor(ms / 1000)
+  const hours = Math.floor(seconds / 3600)
+  const minutes = Math.floor(seconds / 60) % 60
+  return [...(hours ? [hours] : []), minutes, seconds % 60].map(unit => String(unit).padStart(2, '0')).join(':')
+}
+
 export function Recall({
-  revision, completion, review, draft, change, save, saveProgress, saveReview, marksChanged, timer, toggleTimer, busy, canSave, index, total, back,
+  revision, completion, review, draft, change, save, saveProgress, saveReview, marksChanged, timer, changeTimer, busy, canSave, index, total, back,
 }: {
   revision: Revision; completion?: Completion; review?: SavedReview; draft: Draft; change: (draft: SetStateAction<Draft>) => void
-  save: (next: boolean) => Promise<boolean>; saveProgress: () => void; saveReview: () => void; marksChanged: boolean; timer?: SavedTimer; toggleTimer: () => void; busy: boolean; canSave: boolean; index: number; total: number; back: () => void
+  save: (next: boolean) => Promise<boolean>; saveProgress: () => void; saveReview: () => void; marksChanged: boolean; timer?: SavedTimer
+  changeTimer: (action: 'toggle' | 'stop' | 'reset' | RevisionStage) => void; busy: boolean; canSave: boolean; index: number; total: number; back: () => void
 }) {
   const value = draft
   const [clock, setClock] = useState(Date.now)
@@ -67,17 +90,23 @@ export function Recall({
     const interval = window.setInterval(() => setClock(Date.now()), 500)
     return () => window.clearInterval(interval)
   }, [activeTimer])
-  const elapsedSeconds = timer ? Math.floor(timerElapsed(timer, clock) / 1000) : 0
-  const elapsedLabel = [Math.floor(elapsedSeconds / 3600), Math.floor(elapsedSeconds / 60) % 60, elapsedSeconds % 60]
-    .map(unit => String(unit).padStart(2, '0')).join(':')
+  const hasTimed = activeTimer || Boolean(timer?.elapsedMs || timer?.stage)
+  const timing = completion?.revisionTiming
+  const elapsedMs = timing?.elapsedMs ?? (timer ? timerElapsed(timer, clock) : 0)
+  const stages = timing?.stages ?? timerStageTimes(timer, clock)
+  const stageKeys = Object.keys(REVISION_STAGES) as RevisionStage[]
+  const stageIcons = { recall: SquareCheck, coding: CodeXml, followups: MessageSquare }
+  const problemSolving = stages.recall + stages.coding
+  const unassigned = elapsedMs - problemSolving - stages.followups
   const locked = busy
   const notes = value.recallNotes ?? emptyRecallNotes()
   const checkpointLabels = CHECKPOINTS.map((label, i) => 'C' + (i + 1) + '. ' + label)
   const checkpointRecall = notes.checkpointRecall ?? notes.checkpoints.flatMap((note, i) =>
     note.trim() ? [checkpointLabels[i] + ': ' + note] : []).join('\n\n')
   const highlights = notes.checkpointHighlights ?? []
-  const [reviewHighlightMode, setReviewHighlightMode] = useState<boolean>()
-  const reviewingHighlights = reviewHighlightMode ?? highlights.length > 0
+  const [reviewingHighlights, setReviewHighlightMode] = useState(false)
+  const [showRevisionInfo, setShowRevisionInfo] = useState(false)
+  const recallPreview = useRef<HTMLDivElement>(null)
   const reviewNotes = draft.review?.notes ?? review?.notes ?? emptyRecallNotes()
   const voice = useDictation()
   const selections = useRef<Record<string, NoteSelection>>({})
@@ -148,6 +177,8 @@ export function Recall({
         lines('checks', checkpointLabels, notes.checkpoints),
         lines('followups', FOLLOW_UPS, notes.followups),
         ...(completion?.codingResult ? ['Coding result: ' + CODING_RESULTS[completion.codingResult]] : []),
+        ...(timing ? ['Revision timing: ' + stageKeys.map(stage => REVISION_STAGES[stage] + ' ' + duration(stages[stage])).join(' · ') +
+          ' · Problem solving ' + duration(problemSolving) + ' · Total elapsed ' + duration(elapsedMs)] : []),
         ...(completion?.notes.trim() ? ['Revision notes: ' + completion.notes] : []),
       ].join('\n\n'))
       setCopyStatus({ id: revision.id, message: completion ? 'Assessment report copied.' : 'Recall notes copied.' })
@@ -189,12 +220,21 @@ export function Recall({
       }, [revision.name, ...codingVocabulary])
     }
     return <>
-      <div className={'recall-note-entry' + (field === 'checkpoint-recall' ? ' checkpoint-recall-entry' : '')}>
+      <div className={'recall-note-entry' + (field === 'checkpoint-recall' ? ' checkpoint-recall-entry' : '') + (expanded[field] ? ' note-expanded' : '')}>
         {field === 'checkpoint-recall' && <label className="note-label" htmlFor={field}>Recall note</label>}
         <div className="resizable-note">
+          {field === 'checkpoint-recall' && highlights.length > 0 && <div className="recall-preview" ref={recallPreview} aria-hidden="true">
+            <HighlightedRecall text={note} ranges={highlights} />
+          </div>}
           <textarea id={field} ref={field === 'review-C1' ? firstReviewNote : undefined} rows={expanded[field] ? rows + 6 : rows}
             aria-label={label} placeholder={field === 'checkpoint-recall' ? 'Explain your full approach, from brute force to edge cases.' : field === 'general' ? 'Additional observations' : field.startsWith('review') ? 'Correction or missed point' : 'Recall note'}
             maxLength={maxLength} readOnly={disabled} value={note}
+            onScroll={event => {
+              if (field === 'checkpoint-recall' && recallPreview.current) recallPreview.current.scrollTop = event.currentTarget.scrollTop
+            }}
+            onBlur={event => {
+              if (field !== 'checkpoint-recall' && !expanded[field] && !microphone) event.currentTarget.scrollTop = 0
+            }}
             onSelect={event => {
               const { selectionStart: start, selectionEnd: end } = event.currentTarget
               selections.current[field] = { start, end }
@@ -239,7 +279,7 @@ export function Recall({
         <div className="note-tools">
           {field === 'checkpoint-recall' && <button type="button" className="dictation-button" aria-label="Highlight recall note"
             disabled={disabled || Boolean(voice.state) || !note.trim()} onClick={reviewHighlights}>
-            <Highlighter size={16} aria-hidden="true" /> Highlight
+            <Pencil size={16} aria-hidden="true" /> Highlight
           </button>}
           {voice.available && !disabled && <button type="button" className="dictation-button"
             aria-label={(microphone ? 'Stop dictation for ' : 'Dictate ') + label}
@@ -312,15 +352,17 @@ export function Recall({
       })
     }
     return <div key={point} className={'recall-item' + (kind === 'checks' ? ' checkpoint-item' : '')}>
-      {kind === 'followups' && <div className={'check-option' + state}>{label}</div>}
       <div className="point-notes">
-        {kind === 'checks' ? <div className={'check-option' + state}>{label}</div> : <div className="point-note">
+        <div className={'check-option' + state}>
+          {kind === 'checks' ? <><span>C{i + 1}</span><span>{CHECKPOINTS[i]}</span></> : 'F' + (i + 1)}
+        </div>
+        {kind === 'followups' && <div className="point-note">
           <label className="note-label" htmlFor={'recall-' + point}>Recall note</label>
-          {noteEditor('recall-' + point, label + ' recall note', note, locked, updateNote)}
+          {noteEditor('recall-' + point, label + ' recall note', note, locked, updateNote, RECALL_NOTE_LIMIT, 1)}
         </div>}
         <div className="point-note">
           <label className="note-label" htmlFor={'review-' + point}>Review note</label>
-          {noteEditor('review-' + point, label + ' review note', reviewNotes[noteKind][i], busy || (!completion && value.predicted === null), updateReview)}
+          {noteEditor('review-' + point, label + ' review note', reviewNotes[noteKind][i], busy || (!completion && value.predicted === null), updateReview, RECALL_NOTE_LIMIT, 1)}
         </div>
         <fieldset className={'recall-result' + state} aria-label={label + ' recall result'}>
           <legend className="note-label">Recall result</legend>
@@ -346,109 +388,156 @@ export function Recall({
   })
 
   return <>
-    <button className="back-link" onClick={back}><ChevronLeft size={17} /> Today’s revisions</button>
-    <div className="page-heading recall-heading"><div><h1>Quick Revision</h1><p>{total > 0 && index >= 0 ? 'Revision ' + (index + 1) + ' of ' + total : 'Active recall and follow-up assessment'}</p></div></div>
-    <form onSubmit={event => {
+    <div className="recall-page-heading">
+      <div className="recall-title"><h1>Quick Revision</h1><span aria-hidden="true">/</span>
+        <div className="revision-info" onBlur={event => {
+          if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setShowRevisionInfo(false)
+        }} onKeyDown={event => {
+          if (event.key !== 'Escape' || !showRevisionInfo) return
+          setShowRevisionInfo(false)
+          event.currentTarget.querySelector('button')?.focus()
+        }}>
+          <h2><button type="button" title="Revision information and actions" aria-expanded={showRevisionInfo}
+            aria-controls={showRevisionInfo ? 'revision-info-panel' : undefined} onClick={() => setShowRevisionInfo(open => !open)}>{revision.name}</button></h2>
+          {showRevisionInfo && <div id="revision-info-panel" className="panel revision-info-panel">
+            <button className="back-link" type="button" onClick={back}><ChevronLeft size={16} /> Today’s revisions</button>
+            <span>#{revision.number}{revision.type === 'Mock' ? ' · Sunday mock' : ''}</span>
+            <span>Scheduled {dateLabel(revision.date, { dateStyle: 'medium' })} · {revision.limit} min limit</span>
+            {revision.slot !== revision.date && <span>Carried to {dateLabel(revision.slot)}</span>}
+            {total > 0 && index >= 0 && <span>Revision {index + 1} of {total}</span>}
+            <CompletionStatus revision={revision} completion={completion} />
+            {!completion && <div className="form-actions inline">
+              <button type="button" className="button secondary compact" aria-pressed={draft.peeked} disabled={busy}
+                onClick={() => change({ ...draft, peeked: !draft.peeked })}>{draft.peeked ? 'Undo viewed status' : 'Record answer viewed'}</button>
+              <button type="button" className="button secondary compact" form="revision-form" disabled={writingDisabled} onClick={event => {
+                if (!event.currentTarget.form?.reportValidity()) return
+                setShowRevisionInfo(false)
+                focusReview.current = true
+                void save(false).then(saved => { if (!saved) focusReview.current = false })
+              }}>Complete &amp; review notes</button>
+            </div>}
+            {draft.peeked && !completion && <p className="helper"><Info size={16} /> Answer viewed. Revisit this problem on another day.</p>}
+          </div>}
+        </div>
+      </div>
+      {completion && <CompletionStatus revision={revision} completion={completion} />}
+    </div>
+    <form id="revision-form" onSubmit={event => {
       event.preventDefault()
       if (writingDisabled) return
       if (completion) saveReview()
       else saveProgress()
     }} className="recall-form">
-      <div className={'panel problem-heading ' + (revision.type === 'Mock' ? 'mock-card' : '')}>
-        <span className="week-icon">{revision.type === 'Mock' ? <Video size={21} /> : <ListChecks size={21} />}</span>
-        <div><div className="problem-no">#{revision.number}{revision.type === 'Mock' ? ' · Sunday mock' : ''}</div><h2>{revision.name}</h2>
-          <p><span>Scheduled {dateLabel(revision.date, { dateStyle: 'medium' })}</span><span><Clock3 size={14} /> {revision.limit} min limit</span></p>
-          {revision.slot !== revision.date && <p>Carried to {dateLabel(revision.slot)}</p>}</div>
-        <CompletionStatus revision={revision} completion={completion} />
-      </div>
-      {!completion && <Section title="Revision timer" className="revision-timer">
-        <Hourglass size={18} aria-hidden="true">
-          <path d="M12 17h.01 M12 20h.01" />
-        </Hourglass>
-        <span className="timer-display" role="timer" aria-label="Elapsed time">{elapsedLabel}</span>
-        <button type="button" className="button secondary" disabled={busy || !canSave} onClick={toggleTimer}>
-          {activeTimer ? 'Pause timer' : timer ? 'Resume timer' : 'Start timer'}
-        </button>
-      </Section>}
-      <Section title="Predicted recall" className="prediction-panel">
+      {(!completion || timing) && <section className="revision-timer" aria-label={completion ? 'Revision timing' : 'Revision timer'}>
+        <div className="panel timer-total">
+          <RevisionIcon name="stopwatch" size={43} />
+          <div><span>Total elapsed</span><strong className="timer-display" role="timer" aria-label="Elapsed time">{duration(elapsedMs)}</strong></div>
+        </div>
+        <div className="panel timer-splits">
+          {stageKeys.map(stage => {
+            const Icon = stageIcons[stage]
+            const label = <span><Icon size={24} aria-hidden="true" />{REVISION_STAGES[stage]}</span>
+            return completion
+              ? <div className="timer-split" key={stage}>{label}<strong>{duration(stages[stage])}</strong></div>
+              : <button type="button" className="timer-split"
+                  aria-pressed={timer?.stage?.active === stage && !timer?.stopped} title={'Switch timing to ' + REVISION_STAGES[stage]}
+                  disabled={busy || !canSave || !hasTimed || timer?.stopped} key={stage} onClick={() => changeTimer(stage)}>
+                  {label}<strong>{duration(stages[stage])}</strong>
+                </button>
+          })}
+          <div className="timer-split"><span><RevisionIcon name="target" size={24} />Problem solving</span><strong>{duration(problemSolving)}</strong></div>
+        </div>
+        {!completion && <div className="panel timer-controls">
+          <button type="button" className="button secondary" disabled={busy || !canSave}
+            aria-label={activeTimer ? 'Pause timer' : hasTimed ? 'Resume timer' : 'Start timer'} onClick={() => changeTimer('toggle')}>
+            {activeTimer ? <RevisionIcon name="pause" size={17} /> : <Play size={16} />} {activeTimer ? 'Pause' : hasTimed ? 'Resume' : 'Start'}
+          </button>
+          <button type="button" className="button secondary" aria-label="Stop timer" disabled={busy || !canSave || !hasTimed || timer?.stopped}
+            onClick={() => changeTimer('stop')}><Square size={15} /> Stop</button>
+          <button type="button" className="button secondary" disabled={busy || !canSave || !hasTimed} onClick={() => changeTimer('reset')}>
+            <RotateCw size={17} /> Reset timer
+          </button>
+        </div>}
+        {unassigned > 0 && <p className="helper timer-legacy">Time from before stage tracking <strong>{duration(unassigned)}</strong></p>}
+      </section>}
+      <Section title="Predicted recall score" icon={<RevisionIcon name="prediction" size={23} />} className="prediction-panel">
         <fieldset className="prediction" disabled={locked} aria-label="Predicted recall score">
           {Array.from({ length: 9 }, (_, i) => <label key={i}><input type="radio" name="predicted" value={i} checked={value.predicted === i} onChange={() => change({ ...draft, predicted: i })} /><span>{i}</span></label>)}
         </fieldset>
       </Section>
       <div className="recall-assessment">
-        <Section title="Recall checkpoints" action={<span className="pill">{score(value.checks)} / 8</span>}>
+        <Section title="Recall checkpoints" icon={<ClipboardList size={25} />} action={<div className="form-actions">
+          <span className="sr-only" role="status">{score(value.checks)} / 8</span>
+          {!completion && <button type="button" className="button primary compact" disabled={writingDisabled} onClick={saveProgress}><Save size={16} /> Save progress</button>}
+        </div>}>
           <div className="checkpoint-recall">
             {reviewingHighlights
               ? <RecallHighlighter text={checkpointRecall} ranges={highlights} disabled={locked || Boolean(voice.state)}
                 change={saveHighlights} edit={() => setReviewHighlightMode(false)} />
-              : noteEditor('checkpoint-recall', 'Checkpoint recall note', checkpointRecall, locked, updateCheckpointRecall, CHECKPOINT_RECALL_LIMIT, 6)}
-            {!completion && <div className="form-actions">
-              <button type="button" className="button primary" disabled={writingDisabled} onClick={saveProgress}><Save size={16} /> Save progress</button>
-            </div>}
+              : noteEditor('checkpoint-recall', 'Checkpoint recall note', checkpointRecall, locked, updateCheckpointRecall, CHECKPOINT_RECALL_LIMIT, 2)}
           </div>
+          <div className="assessment-head checkpoint-columns" aria-hidden="true"><span>#</span><span>Checkpoint</span><span>Review note</span><span>Recall result</span></div>
           <div className="check-list">{assessment('checks', checkpointLabels)}</div>
         </Section>
-        <Section title="Permanent follow-ups" action={<span className="pill">{score(value.followups)} / 5</span>}>
-          <div className="check-list">{assessment('followups', FOLLOW_UPS)}</div>
-        </Section>
+        <div className="revision-lower">
+          <Section title="Follow-ups" icon={<MessageSquare size={24} />}>
+            <span className="sr-only" role="status">{score(value.followups)} / 5</span>
+            <div className="assessment-head followup-columns" aria-hidden="true"><span>#</span><span>Recall note</span><span>Review note</span><span>Recall result</span></div>
+            <div className="check-list followup-list">{assessment('followups', FOLLOW_UPS)}</div>
+          </Section>
+          <Section title="Revision details" icon={<FileText size={24} />} className="revision-details">
+            <div className="form-grid">
+              <label className="revision-field"><span>Minutes taken</span><input type="number" min="1" max="1440" value={value.minutes ?? (timer ? timerMinutes(timer, clock) ?? '' : '')} disabled={locked}
+                onChange={event => change({ ...draft, minutes: event.target.value ? event.target.valueAsNumber : null })} />
+                {timer && value.minutes === null && elapsedMs > 0 && <small className="timer-minutes-hint" aria-hidden="true">(auto-filled from total: {duration(elapsedMs)})</small>}
+              </label>
+              <label className="revision-field"><span>Revision date</span><span className="revision-date-input">
+                <span aria-hidden="true"><Calendar size={17} />{value.actualDate || '—'}<ChevronDown size={17} /></span>
+                <input type="date" aria-label="Actual revision date" max={todayAt()} value={value.actualDate} disabled={locked}
+                  onChange={event => change({ ...draft, actualDate: event.target.value })} />
+              </span></label>
+              <div className="wide revision-note-field">
+                <label className="revision-notes-label" htmlFor="general">Revision notes</label>
+                {noteEditor('general', 'Revision notes', value.notes, locked,
+                  update => change(current => ({ ...current, notes: update(current.notes) })), 5000, 2)}
+              </div>
+            </div>
+            {completion && <div className="completion-details">
+              <span>Prediction gap <strong>{completion.predicted - score(completion.checks)}</strong></span>
+              <span>{isSlow(completion, revision) ? 'Time limit exceeded' : 'Within time limit'}</span>
+              {completion.peeked && <span>Answer viewed</span>}
+            </div>}
+            <div className="revision-coding">
+              <h3><CodeXml size={24} /> Coding result</h3>
+            <div className="coding-options" role="group" aria-label="Coding result">
+              {(Object.keys(CODING_RESULTS) as CodingResult[]).map(result =>
+                <button key={result} type="button" className={'result-choice ' + result}
+                  aria-pressed={value.codingResult === result} disabled={busy}
+                  onClick={() => change(current => ({ ...current, codingResult: current.codingResult === result ? undefined : result }))}>
+                  {result === 'full' ? <Check size={16} /> : result === 'partial' ? <PartialRecallIcon /> : <X size={16} />}
+                  {CODING_RESULTS[result]}
+                </button>)}
+            </div>
+            </div>
+          </Section>
+        </div>
       </div>
-      <Section title="Revision details">
-        <div className="form-grid">
-          <label>Minutes taken<input type="number" min="1" max="1440" value={value.minutes ?? (timer ? timerMinutes(timer, clock) ?? '' : '')} disabled={locked}
-            onChange={event => change({ ...draft, minutes: event.target.value ? event.target.valueAsNumber : null })} /></label>
-          <label>Actual revision date<input type="date" max={todayAt()} value={value.actualDate} disabled={locked}
-            onChange={event => change({ ...draft, actualDate: event.target.value })} /></label>
-          <div className="wide">
-            <label className="revision-notes-label" htmlFor="general">Revision notes</label>
-            {noteEditor('general', 'Revision notes', value.notes, locked,
-              update => change(current => ({ ...current, notes: update(current.notes) })), 5000, 4)}
-          </div>
-        </div>
-        {completion ? <div className="completion-details">
-          <span>Prediction gap <strong>{completion.predicted - score(completion.checks)}</strong></span>
-          <span>{isSlow(completion, revision) ? 'Time limit exceeded' : 'Within time limit'}</span>
-          {completion.peeked && <span>Answer viewed</span>}
-        </div> : <div className="recall-note">
-          <Info size={16} /><span>{draft.peeked ? 'Answer viewed. Revisit this problem on another day.' : 'If you viewed the answer externally, record it here before saving.'}</span>
-          <button type="button" className="button secondary compact" aria-pressed={draft.peeked} disabled={busy}
-            onClick={() => change({ ...draft, peeked: !draft.peeked })}>{draft.peeked ? 'Undo viewed status' : 'Record answer viewed'}</button>
-        </div>}
-      </Section>
-      <Section title="Coding result">
-        <div className="coding-options" role="group" aria-label="Coding result">
-          {(Object.keys(CODING_RESULTS) as CodingResult[]).map(result =>
-            <button key={result} type="button" className={'result-choice ' + result}
-              aria-pressed={value.codingResult === result} disabled={busy}
-              onClick={() => change(current => ({ ...current, codingResult: current.codingResult === result ? undefined : result }))}>
-              {result === 'full' ? <Check size={16} /> : result === 'partial' ? <PartialRecallIcon /> : <X size={16} />}
-              {CODING_RESULTS[result]}
-            </button>)}
-        </div>
-      </Section>
-      {!completion && <div className="form-actions">
-        <button type="button" className="button secondary" disabled={writingDisabled} onClick={event => {
-          if (event.currentTarget.form?.reportValidity()) void save(false)
-        }}><Save size={16} /> Complete revision</button>
-        <button type="button" className="button secondary" disabled={writingDisabled} onClick={event => {
-          if (!event.currentTarget.form?.reportValidity()) return
-          focusReview.current = true
-          void save(false).then(saved => { if (!saved) focusReview.current = false })
-        }}>Complete &amp; review notes</button>
-        <button type="button" className="button secondary" disabled={writingDisabled} onClick={event => {
-          if (event.currentTarget.form?.reportValidity()) save(true)
-        }}>Complete &amp; next pending <ArrowRight size={16} /></button>
-      </div>}
-      {completion && <div className="form-actions">
-        <button type="submit" className="button primary" disabled={writingDisabled || (!draft.review && !marksChanged)}>
-          <Save size={16} /> {marksChanged ? 'Save changes' : 'Save review notes'}
+      <div className={'revision-actions' + (completion ? ' completed-actions' : '')}>
+        <button type="button" className="button secondary" disabled={!completion && !hasRecallNotes(value.recallNotes)} onClick={() => void copyRecall()}>
+          <Files size={23} /> {completion ? 'Copy assessment report' : 'Copy recall for scoring'}
         </button>
-      </div>}
-      {(completion || hasRecallNotes(value.recallNotes)) && <div className="recall-copy">
-        <button type="button" className="button secondary compact" onClick={() => void copyRecall()}>
-          <Clipboard size={15} /> {completion ? 'Copy assessment report' : 'Copy recall for scoring'}
-        </button>
+        {completion ? <button type="submit" className="button primary" disabled={writingDisabled || (!draft.review && !marksChanged)}>
+          <Save size={17} /> {marksChanged ? 'Save changes' : 'Save review notes'}
+        </button> : <>
+          <button type="button" className="button primary" disabled={writingDisabled} onClick={event => {
+            if (event.currentTarget.form?.reportValidity()) void save(false)
+          }}><Check size={23} /> Complete revision</button>
+          <button type="button" className="button primary" disabled={writingDisabled} onClick={event => {
+            if (event.currentTarget.form?.reportValidity()) void save(true)
+          }}><FastForward size={23} /> Complete &amp; next pending</button>
+        </>}
         {copyStatus?.id === revision.id && <span className="helper" role="status">{copyStatus.message}</span>}
-      </div>}
+      </div>
       {!voice.available && <p className="helper">
         If your keyboard has a microphone, you can use it in any note field.
       </p>}
@@ -487,7 +576,7 @@ export function NewProblems({ tracker, register, busy, canSave, report }: {
   }
   return <>
     <div className="page-heading"><div><h1>New Problems</h1><p>Register solved problems once their five permanent follow-ups are documented.</p></div></div>
-    <Section title="Register a solved problem" className="register-panel">
+    <div className="register-grid"><Section title="Register a solved problem" icon={<PlusCircle size={20} />} className="register-panel">
       <form className="form-grid" onSubmit={async event => {
         event.preventDefault()
         if (!chosen || duplicate || !dateValid(solved) || solved > todayAt()) { report('Select a verified catalog entry and a valid solved date.'); return }
@@ -515,17 +604,17 @@ export function NewProblems({ tracker, register, busy, canSave, report }: {
         <div className="wide"><button className="button primary" disabled={busy || !canSave || Boolean(duplicate) || !chosen}>Register problem <ArrowRight size={16} /></button></div>
       </form>
     </Section>
-    <Section title="Solved problem register" className="record-list solved-register">
-      {tracker.registrations.length ? [...tracker.registrations].sort((a, b) => b.solved.localeCompare(a.solved)).map(problem =>
-        <div className="stat-row" key={problem.number}>
-          <strong>#{problem.number} · {problem.name}</strong>
-          <DifficultyLabel difficulty={problem.difficulty} />
-          <time dateTime={problem.solved}>{dateLabel(problem.solved)}</time>
-        </div>)
-        : <Empty title="No solved problems registered" />}
-    </Section>
+    <Section title="Solved problem register" icon={<ListChecks size={20} />} className="solved-register">
+      {tracker.registrations.length ? <DataTable label="Solved problem register" columns={['Problem', 'Difficulty', 'Solved']}>
+        {[...tracker.registrations].sort((a, b) => b.solved.localeCompare(a.solved)).map(problem =>
+          <tr key={problem.number}><th scope="row"><ProblemName {...problem} /></th>
+            <td><DifficultyLabel difficulty={problem.difficulty} /></td><td><time dateTime={problem.solved}>{dateLabel(problem.solved)}</time></td>
+          </tr>)}
+      </DataTable> : <Empty title="No solved problems registered" />}
+    </Section></div>
   </>
 }
+
 function download(data: unknown, name: string) {
   const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }))
   const link = document.createElement('a')
@@ -570,11 +659,11 @@ export function Planning({ tracker, busy, canSave, savePlan, openSheet, drill, r
     proposedSundayMock: mock ?? null, proposedDrill: drillDate ? { date: drillDate, checkpoint: weak, minutes: 10 } : null,
     planFormat: { start: 'YYYY-MM-DD (Monday)', revisions: [{ date: 'YYYY-MM-DD', number: 0, mock: false, carryId: 'Use original id for a carried revision' }], drill: { date: 'YYYY-MM-DD (weekday)', checkpoint: 'Zero-based checkpoint index, omit for Week 1 or no misses' } },
   }
-  return <>
+  return <div className="workspace-page fit-page planning-page">
     <div className="page-heading"><div><h1>Weekly Planning</h1><p>Review recommendations, share your handoff in ChatGPT, and import an approved plan.</p></div>
     {openSheet && <a className="button secondary" href={openSheet} target="_blank" rel="noreferrer">Open Google Sheet <ExternalLink size={15} /></a>}</div>
     <div className="two-col planning-grid">
-      <Section title="Planning handoff" className="record-list" detail="Includes private history and recommendations. Share with your own ChatGPT account.">
+      <Section title="Planning handoff" icon={<ClipboardList size={20} />} className="planning-handoff" detail="Includes private history and recommendations. Share with your own ChatGPT account.">
         <div className="stat-row"><span>Outstanding revisions</span><strong>{due.length}</strong></div>
         <div className="stat-row"><span>Weakest checkpoint</span><strong>{weak === null ? 'N/A' : CHECKPOINTS[weak]}</strong></div>
         <div className="stat-row"><span>Average prediction gap</span><strong>{format(stats.gap)}</strong></div>
@@ -588,7 +677,7 @@ export function Planning({ tracker, busy, canSave, savePlan, openSheet, drill, r
           <button className="button secondary compact" disabled={!canSave} onClick={() => download(handoff, 'weekly-handoff.json')}><Download size={15} /> Download JSON</button>
         </div>
       </Section>
-      <Section title="Import approved plan" detail="Review the plan before creating a weekly tab in your private tracker.">
+      <Section title="Import approved plan" icon={<FileUp size={20} />} className="plan-import" detail="Review the plan before creating a weekly tab in your private tracker.">
         <div className="form-grid">
           <label className="wide">Approved plan JSON<textarea className="plan-json" value={raw} rows={5} spellCheck={false} placeholder={'{ "start": "YYYY-MM-DD", "revisions": [ … ] }'}
             onChange={event => { setRaw(event.target.value); setPreview(undefined) }} /></label>
@@ -603,26 +692,49 @@ export function Planning({ tracker, busy, canSave, savePlan, openSheet, drill, r
             catch (error) { setPreview(undefined); report(error instanceof Error ? error.message : 'Invalid plan.', true) }
           }}>Review plan</button></div>
         </div>
-        {preview && <div className="plan-preview">
-          <h3>{dateRange(preview.plan.start)}</h3>
-          <p>{preview.revisions.length} revisions · {preview.revisions.reduce((sum, r) => sum + r.limit, 0) + (preview.plan.drill ? 10 : 0)} planned minutes</p>
-          {daysOf(preview.plan.start).map(date => <div className="stat-row" key={date}><span>{dateLabel(date, { weekday: 'short', month: 'short', day: 'numeric' })}</span>
-            <span>{preview.revisions.filter(r => r.slot === date).map(r => r.name + (r.type === 'Mock' ? ' (mock)' : '')).join(', ') || '—'}{preview.plan.drill?.date === date ? ' · 10-minute drill' : ''}</span></div>)}
-          <button className="button primary" disabled={busy || !canSave} onClick={async () => {
-            if (await savePlan(preview.plan)) { setPreview(undefined); setRaw('') }
-          }}><Check size={16} /> Approve and import</button>
-        </div>}
       </Section>
     </div>
-    <Section title="Revision recommendations" detail="Based on actual revision dates and recall outcomes.">
-      {candidates.length ? candidates.map(p => <div key={p.number} className="stat-row"><span><strong>{p.name}</strong><small>{p.reason}</small></span><span>{dateLabel(p.date)}</span></div>)
-        : <Empty title="No unscheduled candidates" detail="Newly solved and completed problems will appear here when eligible." />}
-    </Section>
-    {tracker.weeks.some(w => w.drill) && <Section title="Checkpoint drills">
-      {tracker.weeks.filter(w => w.drill).map(w => <div className="stat-row" key={w.start}><span>{w.title} · {CHECKPOINTS[w.drill!.checkpoint]}<small>{dateLabel(w.drill!.date)} · 10 min</small></span>
-        {w.drill!.completed ? <span className="pill positive">Completed</span> : <button className="button secondary compact" disabled={busy || !canSave || w.drill!.date > todayAt()} onClick={() => drill(w.start)}>Mark complete</button>}</div>)}
+    {preview && <Section title={'Plan preview · ' + dateRange(preview.plan.start)} icon={<CalendarRange size={20} />} className="plan-preview-panel">
+      <div className="plan-days">
+        {daysOf(preview.plan.start).map(date => {
+          const revisions = preview.revisions.filter(revision => revision.slot === date)
+          const drillHere = preview.plan.drill?.date === date ? preview.plan.drill : undefined
+          return <section key={date}>
+            <h3>{dateLabel(date, { weekday: 'short', month: 'short', day: 'numeric' })}</h3>
+            <ul>
+              {revisions.map(revision => <li key={revision.id}><strong>{revision.name}</strong><small>{revision.limit} min{revision.type === 'Mock' ? ' · Sunday mock' : ''}</small></li>)}
+              {drillHere && <li><strong>{CHECKPOINTS[drillHere.checkpoint]} drill</strong><small>10 min</small></li>}
+              {!revisions.length && !drillHere && <li>—</li>}
+            </ul>
+          </section>
+        })}
+      </div>
+      <div className="plan-preview-actions">
+        <strong>{preview.revisions.length} revisions · {preview.revisions.reduce((sum, revision) => sum + revision.limit, 0) + (preview.plan.drill ? 10 : 0)} planned minutes</strong>
+        <button className="button primary" disabled={busy || !canSave} onClick={async () => {
+          if (await savePlan(preview.plan)) { setPreview(undefined); setRaw('') }
+        }}><Check size={16} /> Approve and import</button>
+      </div>
     </Section>}
-  </>
+    <Section title="Revision recommendations" icon={<Target size={20} />} detail="Based on actual revision dates and recall outcomes.">
+      {candidates.length ? <DataTable label="Revision recommendations" columns={['Problem', 'Reason', 'Suggested date']}>
+        {candidates.map(problem => <tr key={problem.number}><th scope="row"><ProblemName {...problem} /></th>
+          <td>{problem.reason}</td><td>{dateLabel(problem.date)}</td></tr>)}
+      </DataTable> : <Empty title="No unscheduled candidates" detail="Newly solved and completed problems will appear here when eligible." />}
+    </Section>
+    {tracker.weeks.some(week => week.drill) && <Section title="Checkpoint drills" icon={<ListChecks size={20} />}>
+      <DataTable label="Checkpoint drills" columns={['Week', 'Checkpoint', 'Scheduled', 'Duration', 'Status']}>
+        {tracker.weeks.map(week => {
+          const item = week.drill
+          return item && <tr key={week.start}><th scope="row">{week.title}</th>
+            <td>{CHECKPOINTS[item.checkpoint]}</td><td>{dateLabel(item.date)}</td><td>10 min</td>
+            <td>{item.completed ? <span className="pill positive">Completed</span> : <button className="button secondary compact"
+              disabled={busy || !canSave || item.date > todayAt()} onClick={() => drill(week.start)}>Mark complete</button>}</td>
+          </tr>
+        })}
+      </DataTable>
+    </Section>}
+  </div>
 }
 
 export function History({ tracker, open }: { tracker: Tracker; open: (revision: Revision) => void }) {
@@ -633,9 +745,23 @@ export function History({ tracker, open }: { tracker: Tracker; open: (revision: 
         <option value="">All weeks</option>{tracker.weeks.map(w => <option key={w.start} value={w.start}>{w.title}</option>)}
       </select>
     </div>
-    {tracker.weeks.length ? [...tracker.weeks].reverse().filter(w => !filter || w.start === filter).map(w => <Section key={w.start} title={w.title} detail={dateRange(w.start)} className="record-list">
-      {w.revisions.map(revision => revision.carriedTo ? <div className="stat-row" key={revision.id}><span>#{revision.number} · {revision.name}</span><span>Carried to {dateLabel(revision.carriedTo)}</span></div>
-        : <RevisionRow key={revision.id} revision={revision} completion={tracker.completions[revision.id]} open={() => open(revision)} showStatus />)}
-    </Section>) : <Section title="Weekly records"><Empty title="No revision history" detail="Approved plans and assessments are stored by week." /></Section>}
+    {tracker.weeks.length ? [...tracker.weeks].reverse().filter(week => !filter || week.start === filter).map(week =>
+      <Section key={week.start} title={week.title} icon={<CalendarRange size={20} />} detail={dateRange(week.start)}>
+        <DataTable label={week.title} columns={['Problem', 'Scheduled', 'Completed or moved', 'Recall', 'Status']} className="history-table">
+          {week.revisions.map(revision => {
+            const completion = tracker.completions[revision.id]
+            return <tr key={revision.id}>
+              <th scope="row">{revision.carriedTo ? <ProblemName {...revision} /> :
+                <button className="table-action" onClick={() => open(revision)}><ProblemName {...revision} /><ArrowRight size={15} /></button>}</th>
+              <td>{dateLabel(revision.date)}{revision.type === 'Mock' && ' · Sunday mock'}
+                {!revision.carriedTo && revision.slot !== revision.date && <small>Moved to {dateLabel(revision.slot)}</small>}</td>
+              <td>{revision.carriedTo ? 'Carried to ' + dateLabel(revision.carriedTo) : completion ? dateLabel(completion.actualDate) : '—'}</td>
+              <td className={completion ? 'score' : undefined}>{completion ? score(completion.checks) + ' / 8' : '—'}</td>
+              <td>{revision.carriedTo ? <span className="pill">Carried</span> :
+                <span className={completion ? 'pill positive' : 'pill'}>{completion ? 'Completed' : 'Pending'}</span>}</td>
+            </tr>
+          })}
+        </DataTable>
+      </Section>) : <Section title="Weekly records" icon={<CalendarRange size={20} />}><Empty title="No revision history" detail="Approved plans and assessments are stored by week." /></Section>}
   </>
 }

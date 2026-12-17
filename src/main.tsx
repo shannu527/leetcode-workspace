@@ -1,8 +1,8 @@
 import { StrictMode, useEffect, useMemo, useRef, useState, type SetStateAction } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
-  Activity, ArrowRight, CalendarCheck, CalendarDays, CalendarRange, ChevronDown, Cloud, ExternalLink, FileSpreadsheet,
-  History as HistoryIcon, LayoutGrid, LogOut, Menu, Monitor, Moon, PanelLeftClose, PanelLeftOpen, PlusCircle, RefreshCw,
+  Activity, ArrowRight, CalendarCheck, CalendarDays, CalendarRange, ChevronDown, Cloud, Database, ExternalLink, FileSpreadsheet,
+  History as HistoryIcon, LayoutGrid, LogOut, Menu, Monitor, Moon, Palette, PanelLeftClose, PanelLeftOpen, PlusCircle, RefreshCw,
   Settings as SettingsIcon, Sun, X, Zap,
 } from 'lucide-react'
 import { Analytics, Dashboard, DayPanel } from './dashboard'
@@ -14,13 +14,14 @@ import { canRestoreGoogleSession, forgetGoogleSession, rememberGoogleSession, re
 import { disconnectHostedGoogle, googleStartUrl, hostedGoogle, hostedGoogleSession, readHostedGoogleResult } from './hosted-google'
 import {
   activeRevisions, eligible, emptyTracker, type Completion, type Draft, type Registration, type Revision,
-  type Tracker, dateValid, todayAt, timerElapsed, timerMinutes, validateDraft, weekStart,
+  type Tracker, type RevisionStage, type RevisionTimer, dateValid, todayAt, timerElapsed, timerMinutes, timerStageTimes, validateDraft, weekStart,
 } from './model'
 import { SheetsRepository, sheetUrl, TrackerPrivacyError } from './repository'
 import { parseCatalog } from './catalog'
-import { type Destination, Empty, Notice, Section } from './ui'
+import { DataTable, type Destination, Empty, Notice, Section } from './ui'
 import { freshDraft, History, NewProblems, Planning, readFile, Recall } from './workflows'
 import './styles.css'
+import './workspace-layout.css'
 
 type Theme = 'day' | 'night' | 'system'
 const clientId = import.meta.env.VITE_GOOGLE_CLIENT_ID ?? ''
@@ -92,7 +93,10 @@ function App() {
   }
   const repository = useMemo(() => session ? new SheetsRepository(session, () => expireSession(session)) : undefined, [session])
   const queue = eligible(tracker, todayAt())
-  const pendingProgress = activeRevisions(tracker).find(r => (tracker.progress?.[r.id] || tracker.timers?.[r.id]) && !tracker.completions[r.id])
+  const pendingProgress = activeRevisions(tracker).find(r => {
+    const savedTimer = tracker.timers?.[r.id]
+    return !tracker.completions[r.id] && (tracker.progress?.[r.id] || savedTimer && (savedTimer.startedAt !== null || savedTimer.elapsedMs > 0))
+  })
   const revision = activeRevisions(tracker).find(r => r.id === selected) ?? pendingProgress ?? queue[0]
   const completed = revision ? tracker.completions[revision.id] : undefined
   const progress = revision && !completed ? tracker.progress?.[revision.id] : undefined
@@ -367,12 +371,30 @@ function App() {
       resetDraft(); setSelected(undefined); setPage('Overview'); setMessage(undefined)
     })
   }
-  function toggleTimer() {
+  function changeTimer(action: 'toggle' | 'stop' | 'reset' | RevisionStage) {
     if (!revision || completed || !repository || !canSave) return
     const now = Date.now()
-    const active = timer && timer.startedAt !== null
-    const next = active ? { elapsedMs: timerElapsed(timer, now), startedAt: null }
-      : { elapsedMs: timer?.elapsedMs ?? 0, startedAt: now }
+    const active = Boolean(timer && timer.startedAt !== null)
+    const stageTimes = timerStageTimes(timer, now)
+    const next: RevisionTimer = {
+      elapsedMs: timer ? timerElapsed(timer, now) : 0,
+      startedAt: active ? now : null,
+      stage: { active: timer?.stage?.active ?? 'recall', times: stageTimes },
+    }
+    if (action === 'reset') {
+      if (!window.confirm('Reset the timer and all stage times for this attempt?')) return
+      next.elapsedMs = 0
+      next.startedAt = null
+      next.stage = undefined
+    } else if (action === 'stop') {
+      next.startedAt = null
+      next.stopped = true
+    } else if (action === 'toggle') {
+      next.startedAt = active ? null : now
+    } else {
+      if (!timer || timer.stopped || timer.stage?.active === action) return
+      next.stage = { active: action, times: stageTimes }
+    }
     void run(async () => {
       const data = await repository.saveTimer(workbook, revision.id, next, timer?.version ?? '', crypto.randomUUID())
       setTracker(data)
@@ -393,7 +415,8 @@ function App() {
   }
   async function save(next: boolean) {
     if (!revision || !repository || !canSave || completed) return false
-    const minutes = draft.minutes ?? (timer ? timerMinutes(timer) : null)
+    const now = Date.now()
+    const minutes = draft.minutes ?? (timer ? timerMinutes(timer, now) : null)
     const invalid = validateDraft({ ...draft, minutes }, revision, tracker)
     if (invalid) { report(invalid, true); window.scrollTo(0, 0); return false }
     if (draft.actualDate < revision.slot && !eligible(tracker, draft.actualDate).some(r => r.id === revision.id)) {
@@ -407,10 +430,11 @@ function App() {
       checks: draft.checks, followups: draft.followups, peeked: draft.peeked,
       notes: draft.notes, recallNotes: draft.recallNotes, partial: draft.partial?.length ? draft.partial : undefined,
       codingResult: draft.codingResult,
+      revisionTiming: timer?.stage ? { elapsedMs: timerElapsed(timer, now), stages: timerStageTimes(timer, now) } : undefined,
     }
     attempt.current = completion.attempt
     return run(async () => {
-      const data = await repository.save(workbook, completion, revision.slot, progressBase.current ?? progress?.version ?? '', draft.review?.notes)
+      const data = await repository.save(workbook, completion, revision.slot, progressBase.current ?? progress?.version ?? '', draft.review?.notes, timer?.version)
       setTracker(data)
       resetDraft()
       const following = eligible(data, todayAt())[0]
@@ -511,10 +535,10 @@ function App() {
         {page === 'Overview' && <Dashboard tracker={tracker} start={start} selectWeek={selectWeek} date={date} selectDate={setReviewDate} range={reviewRange} selectRange={setReviewRange} open={open}
           recall={() => go('Quick Revision')} add={() => go('New Problems')} plan={() => go('Weekly Planning')} activity={() => go('Daily Activity')} connect={connectCard} />}
         {page === 'Today’s Revisions' && <>
-          <div className="page-heading"><div><h1>Today’s Revisions</h1><p>Review overdue work and choose what to practice today.</p></div><button className="button primary" onClick={() => go('Quick Revision')}>Start revision <ArrowRight size={16} /></button></div>
+          <div className="page-heading"><h1>Today’s Revisions</h1><button className="button primary" onClick={() => go('Quick Revision')}>Start revision <ArrowRight size={16} /></button></div>
           <DayPanel tracker={tracker} date={date} selectDate={setReviewDate} range={reviewRange} selectRange={setReviewRange} open={open} add={() => go('New Problems')} />
         </>}
-        {page === 'Quick Revision' && (revision ? <Recall key={revision.id} revision={revision} completion={completed} review={tracker.reviews[revision.id]} draft={draft} change={change} save={save} saveProgress={saveProgress} saveReview={saveReview} marksChanged={Boolean(marksChanged || detailsChanged)} timer={timer} toggleTimer={toggleTimer}
+        {page === 'Quick Revision' && (revision ? <Recall key={revision.id} revision={revision} completion={completed} review={tracker.reviews[revision.id]} draft={draft} change={change} save={save} saveProgress={saveProgress} saveReview={saveReview} marksChanged={Boolean(marksChanged || detailsChanged)} timer={timer} changeTimer={changeTimer}
           busy={busy} canSave={canSave} index={queue.findIndex(r => r.id === revision.id)} total={queue.length} back={() => go('Today’s Revisions')} />
           : <><div className="page-heading"><div><h1>Quick Revision</h1><p>Practice one problem at a time.</p></div></div><Section title="Revision queue"><Empty title="No revision is eligible right now" detail="View your schedule or review an approved plan." action={<button className="button secondary" onClick={() => go('Weekly Planning')}>Weekly planning</button>} /></Section></>)}
         {page === 'New Problems' && <NewProblems tracker={tracker} register={register} busy={busy} canSave={canSave} report={m => report(m, true)} />}
@@ -531,25 +555,38 @@ function App() {
             setTracker(await repository.finishDrill(workbook, week)); report('Checkpoint drill completed.')
           })} />}
         {page === 'Settings' && <>
-          <div className="page-heading"><div><h1>Settings</h1><p>Manage your appearance, private tracker and problem catalog.</p></div></div>
-          <Section title="Appearance" detail="System follows the appearance setting on this device.">
-            <fieldset className="theme-picker" aria-label="Appearance">
-              {([{ value: 'day', Icon: Sun }, { value: 'night', Icon: Moon }, { value: 'system', Icon: Monitor }] as const).map(({ value, Icon }) =>
-                <label key={value}><input type="radio" name="theme" checked={theme === value} onChange={() => setTheme(value)} />
-                  <span className="theme-choice"><i className="theme-thumbnail" data-preview={value} aria-hidden="true"><b /><b /><b /></i><span><Icon size={17} />{value}</span></span>
-                </label>)}
-            </fieldset>
-          </Section>
-          <Section title="Google Sheets" detail="The tracker uses Pacific calendar dates and syncs with your authorized Google account.">
-            {connectCard ?? <div className="form-actions inline">
-              {privateUrl && <a className="button secondary" href={privateUrl} target="_blank" rel="noreferrer"><SheetsMark /> Open Google Sheet <ExternalLink size={14} /></a>}
-              <button className="button secondary" disabled={busy || !online} onClick={sync}><Cloud size={17} /> Sync now</button>
-              <button className="button secondary" disabled={busy} onClick={disconnect}><LogOut size={16} /> Disconnect</button>
-            </div>}
-            {!googleConfigured && <p className="helper">Set the repository’s VITE_GOOGLE_CLIENT_ID and configure the published origin in Google Cloud. See the OAuth instructions in the repository.</p>}
-          </Section>
-          <Section title="Problem catalog" detail="Import verified public problem metadata as a JSON array. This replaces the private catalog extension.">
-            <p className="helper">Each record uses number, name, difficulty and the official slug.</p>
+          <div className="page-heading"><h1>Settings</h1></div>
+          <div className="two-col settings-grid">
+            <Section title="Appearance" icon={<Palette size={20} />}>
+              <fieldset className="theme-picker" aria-label="Appearance">
+                {([{ value: 'day', Icon: Sun }, { value: 'night', Icon: Moon }, { value: 'system', Icon: Monitor }] as const).map(({ value, Icon }) =>
+                  <label key={value}><input type="radio" name="theme" checked={theme === value} onChange={() => setTheme(value)} />
+                    <span className="theme-choice"><i className="theme-thumbnail" data-preview={value} aria-hidden="true"><b /><b /><b /></i><span><Icon size={17} />{value}</span></span>
+                  </label>)}
+              </fieldset>
+              <p className="helper">System follows your device’s appearance.</p>
+            </Section>
+            <Section title="Google Sheets" icon={<SheetsMark />}>
+              {connectCard ?? <>
+                <dl className="connection-details">
+                  <div><dt>Connection</dt><dd><span className={'pill' + (canSave ? ' positive' : '')}>
+                    {canSave ? 'Connected' : online ? 'Disconnected' : 'Offline'}
+                  </span></dd></div>
+                  <div><dt>Calendar time zone</dt><dd>Pacific time</dd></div>
+                </dl>
+                <div className="form-actions inline">
+                  {privateUrl && <a className="button secondary" href={privateUrl} target="_blank" rel="noreferrer"><SheetsMark /> Open Google Sheet <ExternalLink size={14} /></a>}
+                  <button className="button secondary" disabled={busy || !online} onClick={sync}><Cloud size={17} /> Sync now</button>
+                  <button className="button secondary" disabled={busy} onClick={disconnect}><LogOut size={16} /> Disconnect</button>
+                </div>
+              </>}
+              {!googleConfigured && <p className="helper">Set the repository’s VITE_GOOGLE_CLIENT_ID and configure the published origin in Google Cloud. See the OAuth instructions in the repository.</p>}
+            </Section>
+          </div>
+          <Section title="Problem catalog" icon={<Database size={20} />} detail="Import verified public problem metadata as a JSON array. This replaces the private catalog extension.">
+            <DataTable label="Example catalog entry" columns={['Number', 'Name', 'Difficulty', 'Official slug']}>
+              <tr><th scope="row">739</th><td>Daily Temperatures</td><td>Medium</td><td><code>daily-temperatures</code></td></tr>
+            </DataTable>
             <label className={'file-control ' + (!canSave ? 'disabled' : '')}><FileSpreadsheet size={17} /> Import catalog
               <input type="file" accept=".json,application/json" disabled={!canSave || busy} onChange={event => void run(async () => {
                 const data = await readFile(event)

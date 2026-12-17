@@ -20,6 +20,7 @@ async function importWeek(page: Page) {
   await page.getByLabel('Approved plan JSON').fill(JSON.stringify(testPlan))
   await page.getByRole('button', { name: 'Review plan' }).click()
   await expect(page.getByText('3 revisions · 80 planned minutes')).toBeVisible()
+  await expect(page.locator('.plan-days > section')).toHaveCount(7)
   await page.getByRole('button', { name: 'Approve and import' }).click()
   await expect(page.getByText('Approved week imported.')).toBeVisible()
 }
@@ -117,7 +118,7 @@ test('keeps difficulty badges and dates aligned across solved problems', async (
     { name: 'Find First and Last Position of Element in Sorted Array', solved: '2028-06-10' },
     { name: 'Median of Two Sorted Arrays', solved: '2028-06-11' },
   ]
-  const rows = page.locator('.solved-register .stat-row')
+  const rows = page.getByRole('table', { name: 'Solved problem register' }).locator('tbody tr')
   for (const [index, problem] of problems.entries()) {
     await title.fill(problem.name)
     await title.press('ArrowDown')
@@ -158,11 +159,16 @@ test('respects each theme mode and OS changes at mobile, tablet and desktop widt
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'day')
   for (const width of [390, 768, 1440]) {
     await page.setViewportSize({ width, height: 950 })
-    await nav(page, 'Overview')
-    expect(await page.locator('main').evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
-    await nav(page, 'Quick Revision')
-    expect(await page.locator('main').evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
+    for (const destination of ['Overview', 'Quick Revision', 'Performance Analytics', 'Weekly Planning']) {
+      await nav(page, destination)
+      expect(await page.locator('main').evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
+    }
   }
+  await nav(page, 'Overview')
+  const chart = page.locator('.flexible-chart')
+  const before = await chart.evaluate(element => element.clientHeight)
+  await page.setViewportSize({ width: 1440, height: 1150 })
+  await expect.poll(() => chart.evaluate(element => element.clientHeight)).toBeGreaterThan(before)
 })
 
 test('captures Desktop and mobile screens in both appearances', async ({ page }, testInfo) => {
@@ -173,14 +179,33 @@ test('captures Desktop and mobile screens in both appearances', async ({ page },
   const path = (name: string) => process.env.SCREENSHOT_DIRECTORY ? process.env.SCREENSHOT_DIRECTORY + '/' + name : testInfo.outputPath(name)
   for (const theme of ['day', 'night'] as const) {
     await page.emulateMedia({ colorScheme: theme === 'day' ? 'light' : 'dark' })
+    await expect(page.locator('html')).toHaveAttribute('data-theme', theme)
     await page.setViewportSize({ width: 1440, height: 1010 })
     await page.screenshot({ path: path('desktop-' + theme + '.png'), fullPage: true, animations: 'disabled' })
     await page.setViewportSize({ width: 390, height: 844 })
     await page.screenshot({ path: path('mobile-' + theme + '.png'), fullPage: true, animations: 'disabled' })
-    await nav(page, 'Quick Revision')
-    await expect(page.getByRole('textbox', { name: 'Checkpoint recall note', exact: true })).toBeVisible()
-    await page.screenshot({ path: path('mobile-recall-' + theme + '.png'), fullPage: true, animations: 'disabled' })
-    await nav(page, 'Overview')
+  }
+
+  await enterRevision(page)
+  await page.getByRole('textbox', { name: 'Checkpoint recall note', exact: true }).fill('Keep a hash map of seen values and indices.')
+  await page.getByRole('textbox', { name: 'C1. Brute Force review note', exact: true }).fill('Check all distinct pairs.')
+  await page.getByRole('checkbox', { name: 'Full: C1. Brute Force', exact: true }).check()
+  const recall = page.locator('.recall-form')
+  const layout = () => recall.evaluate(form => [...form.querySelectorAll('section, .point-notes, .revision-actions, button, input, textarea, svg')].map(element => {
+    const { x, y, width, height } = element.getBoundingClientRect()
+    return { x, y: y + window.scrollY, width, height }
+  }))
+  for (const [size, width, height] of [['desktop', 1440, 1010], ['mobile', 390, 844]] as const) {
+    await page.setViewportSize({ width, height })
+    await page.emulateMedia({ colorScheme: 'light' })
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'day')
+    await page.evaluate(() => window.scrollTo(0, 0))
+    const day = await layout()
+    await page.screenshot({ path: path(size + '-recall-day.png'), fullPage: true, animations: 'disabled' })
+    await page.emulateMedia({ colorScheme: 'dark' })
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'night')
+    expect(await layout()).toEqual(day)
+    await page.screenshot({ path: path(size + '-recall-night.png'), fullPage: true, animations: 'disabled' })
   }
 })
 
@@ -217,6 +242,7 @@ test('carries outstanding revisions and records the drill independently in an ap
   await nav(page, 'Revision History')
   await expect(page.getByText('Carried to Jun 19')).toBeVisible()
   await page.getByRole('button', { name: /Valid Parentheses/ }).click()
+  await page.getByRole('heading', { name: 'Valid Parentheses', exact: true }).getByRole('button').click()
   await expect(page.getByText('Carried to Jun 19')).toBeVisible()
   await expect(page.getByText('Scheduled Jun 12, 2028')).toBeVisible()
   await page.clock.setFixedTime(new Date('2028-06-19T17:00:00Z'))
@@ -458,7 +484,7 @@ test('refresh reopens the private tracker without asking Google again and discon
     await page.reload()
     await expect(page.getByText('Google Sheets', { exact: true })).toBeVisible()
     await nav(page, 'New Problems')
-    await expect(page.getByText(/#322 · Coin Change/)).toBeVisible()
+    await expect(page.getByRole('table', { name: 'Solved problem register' }).getByRole('row', { name: /#322.*Coin Change/ })).toBeVisible()
   }
   expect(google.authorizations).toBe(1)
   const stored = await page.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage }))
@@ -504,7 +530,8 @@ test('partial recall counts as right and stays separately marked in history and 
   await c1.check()
   for (const colorScheme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme })
-    await expect(partial.locator('svg.partial-icon circle')).toBeVisible()
+    await expect(partial).toBeVisible()
+    expect(await partial.evaluate(element => getComputedStyle(element, '::before').width)).toBe('16px')
   }
   await partial.click()
   await expect(c1).not.toBeChecked()
@@ -517,8 +544,8 @@ test('partial recall counts as right and stays separately marked in history and 
   await partial.click()
   await page.getByRole('textbox', { name: 'Checkpoint recall note', exact: true }).fill('Recalled pair enumeration; missed the termination rule.')
   await page.getByRole('button', { name: 'Partial: Q1', exact: true }).click()
-  await expect(page.getByText('1 / 8', { exact: true })).toBeVisible()
-  await expect(page.getByText('1 / 5', { exact: true })).toBeVisible()
+  await expect(page.getByRole('status').filter({ hasText: /^1 \/ 8$/ })).toHaveCount(1)
+  await expect(page.getByRole('status').filter({ hasText: /^1 \/ 5$/ })).toHaveCount(1)
 
   await page.getByRole('button', { name: 'Complete revision', exact: true }).click()
   await expect(page.getByText('Revision saved to your Google Sheet.')).toBeVisible()
@@ -603,11 +630,10 @@ test('streams dictation into notes, follows the cursor, and preserves text on in
     window.dispatchEvent(new CustomEvent('fixture-speech-result', {
       detail: { resultIndex: 0, results: [{ 0: { transcript }, isFinal }] },
     }))
+    return document.querySelector<HTMLTextAreaElement>('#checkpoint-recall')?.value
   }, { transcript, isFinal })
-  await speak('Try each', false)
-  await expect(checkpointNote).toHaveValue('Typed trigger. Try each')
-  await speak('Try every', false)
-  await expect(checkpointNote).toHaveValue('Typed trigger. Try every')
+  expect(await speak('Try each', false)).toBe('Typed trigger. Try each')
+  expect(await speak('Try every', false)).toBe('Typed trigger. Try every')
   await speak('Try every pair.', true)
   await speak('Try every pair.', true)
   await expect(checkpointNote).toHaveValue('Typed trigger. Try every pair.')
@@ -653,6 +679,7 @@ test('streams dictation into notes, follows the cursor, and preserves text on in
   await page.getByRole('button', { name: 'Stop dictation for Revision notes', exact: true }).click()
   await expect(page.getByRole('textbox', { name: 'Revision notes', exact: true })).toHaveValue(
     'Recall trigger. Review missed items. Practice this tomorrow.')
+  await page.getByRole('heading', { name: 'Two Sum', exact: true }).getByRole('button').click()
   await page.getByRole('button', { name: 'Complete & review notes', exact: true }).click()
   await expect(page.getByText('Revision saved to your Google Sheet.')).toBeVisible()
   await expect(reviewField).toBeFocused()
@@ -738,8 +765,9 @@ test('saves, reopens and removes highlights in the checkpoint recall note', asyn
   await expect(page.getByText('Revision updates saved to your Google Sheet.')).toBeVisible()
   await nav(page, 'Revision History')
   await page.getByRole('button', { name: /Two Sum/ }).click()
-  await expect(review.locator('mark')).toHaveText('merge overlaps')
+  await expect(page.locator('.recall-preview mark')).toHaveText('merge overlaps')
 
+  await page.getByRole('button', { name: 'Highlight recall note' }).click()
   await page.getByRole('button', { name: 'Edit note', exact: true }).click()
   await recall.fill('First, check each interval and then merge overlaps.')
   await page.getByRole('button', { name: 'Highlight recall note' }).click()
@@ -784,7 +812,7 @@ test('resumes progress without minutes and saves repeated edits after completion
   await page.mouse.down()
   await page.mouse.move(leftEdge.x + leftEdge.width / 2, leftEdge.y + leftEdge.height / 2 - 30)
   await page.mouse.up()
-  expect((await recall.boundingBox())!.height).toBe(height - 30)
+  expect((await recall.boundingBox())!.height).toBe(Math.max(40, height - 30))
   const mark = page.getByRole('checkbox', { name: 'Full: C1. Brute Force', exact: true })
   await mark.check()
   await expect(page.getByLabel('Minutes taken')).toHaveValue('')
@@ -847,36 +875,74 @@ test('resumes progress without minutes and saves repeated edits after completion
   expect(handoff.completedRevisions[0].assessment.checks[0]).toBe(true)
 })
 
-test('saves the revision timer across pauses, resumes, and reloads', async ({ page }) => {
+test('saves revision timer stages across pauses and reloads, and resets only the active attempt', async ({ page }) => {
   await connect(page)
   await importWeek(page)
   await nav(page, 'Quick Revision')
   const timer = page.getByRole('timer', { name: 'Elapsed time' })
+  const recallStage = page.getByRole('button', { name: /^Recall checkpoints/ })
+  const codingStage = page.getByRole('button', { name: /^Coding\b/ })
+  const followupStage = page.getByRole('button', { name: /^Follow-ups/ })
   await page.getByRole('button', { name: 'Start timer' }).click()
   await expect(page.getByRole('button', { name: 'Pause timer' })).toBeEnabled()
   await page.clock.setFixedTime(new Date('2028-06-12T17:02:00Z'))
   await page.getByRole('button', { name: 'Pause timer' }).click()
   await expect(page.getByRole('button', { name: 'Resume timer' })).toBeEnabled()
-  await expect(timer).toHaveText('00:02:00')
+  await expect(timer).toHaveText('02:00')
+  await expect(recallStage).toContainText('02:00')
   await nav(page, 'Settings')
   await page.getByRole('button', { name: 'Disconnect', exact: true }).click()
   await page.reload()
   await page.getByRole('button', { name: 'Connect Google', exact: true }).click()
   await expect(page.getByText('Google Sheets', { exact: true })).toBeVisible()
   await nav(page, 'Quick Revision')
-  await expect(timer).toHaveText('00:02:00')
+  await expect(timer).toHaveText('02:00')
   await page.getByRole('button', { name: 'Resume timer' }).click()
   await expect(page.getByRole('button', { name: 'Pause timer' })).toBeEnabled()
+  await page.clock.setFixedTime(new Date('2028-06-12T17:02:15Z'))
+  await codingStage.click()
+  await expect(codingStage).toHaveAttribute('aria-pressed', 'true')
+  await expect(recallStage).toContainText('02:15')
+  await page.clock.setFixedTime(new Date('2028-06-12T17:02:55Z'))
+  await followupStage.click()
+  await expect(followupStage).toHaveAttribute('aria-pressed', 'true')
+  await expect(codingStage).toContainText('00:40')
   await page.clock.setFixedTime(new Date('2028-06-12T17:03:05Z'))
-  await page.getByRole('button', { name: 'Pause timer' }).click()
+  await page.getByRole('button', { name: 'Stop timer' }).click()
   await expect(page.getByRole('button', { name: 'Resume timer' })).toBeEnabled()
-  await expect(timer).toHaveText('00:03:05')
+  await expect(followupStage).toBeDisabled()
+  await expect(followupStage).toContainText('00:10')
+  await expect(timer).toHaveText('03:05')
+  await expect(page.getByText('Problem solving', { exact: true }).locator('..')).toContainText('02:55')
   await expect(page.getByLabel('Minutes taken')).toHaveValue('4')
   await page.getByRole('radio', { name: '5', exact: true }).check()
   await page.getByRole('textbox', { name: 'Revision notes', exact: true }).fill('Used a hash map.')
   await page.getByRole('button', { name: 'Complete revision', exact: true }).click()
   await expect(page.getByText('Revision saved to your Google Sheet.')).toBeVisible()
   await expect(page.getByLabel('Minutes taken')).toHaveValue('4')
+  await nav(page, 'Revision History')
+  await page.getByRole('button', { name: /Two Sum/ }).click()
+  const breakdown = page.locator('.timer-splits')
+  await expect(breakdown).toContainText('Recall checkpoints02:15')
+  await expect(breakdown).toContainText('Coding00:40')
+  await expect(breakdown).toContainText('Follow-ups00:10')
+  await expect(timer).toHaveText('03:05')
+
+  await nav(page, 'Today’s Revisions')
+  await page.getByRole('button', { name: /Valid Parentheses/ }).first().click()
+  await page.getByRole('button', { name: 'Start timer' }).click()
+  await expect(page.getByRole('button', { name: 'Pause timer' })).toBeEnabled()
+  await page.clock.setFixedTime(new Date('2028-06-12T17:04:05Z'))
+  await page.getByRole('button', { name: 'Pause timer' }).click()
+  await expect(timer).toHaveText('01:00')
+  page.once('dialog', dialog => dialog.dismiss())
+  await page.getByRole('button', { name: 'Reset timer' }).click()
+  await expect(timer).toHaveText('01:00')
+  page.once('dialog', dialog => dialog.accept())
+  await page.getByRole('button', { name: 'Reset timer' }).click()
+  await expect(timer).toHaveText('00:00')
+  await expect(page.getByLabel('Minutes taken')).toHaveValue('')
+  await expect(page.getByRole('button', { name: 'Start timer' })).toBeEnabled()
 })
 
 test('Daily Activity marks saved work by actual date and opens the same details on mobile', async ({ page }, testInfo) => {

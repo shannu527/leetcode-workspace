@@ -1,10 +1,10 @@
 import { useMemo, useState } from 'react'
-import { Check } from 'lucide-react'
+import { ArrowRight, CalendarCheck, CalendarDays, CircleCheck, PlusCircle } from 'lucide-react'
 import { DayPicker } from 'react-day-picker'
-import { activeRevisions, addDays, dateLabel, daysOf, todayAt, weekStart } from './model'
+import { activeRevisions, addDays, dateLabel, dateValid, daysOf, score, todayAt, weekStart } from './model'
 import type { Completion, Registration, Revision, Tracker } from './model'
 import { calendarDate, dateKey } from './range-review'
-import { DifficultyLabel, Empty, RevisionRow, Section } from './ui'
+import { DataTable, DifficultyLabel, Empty, ProblemName, Section } from './ui'
 
 type ActivityDay = { revisions: { revision: Revision; completion: Completion }[]; solved: Registration[] }
 
@@ -58,10 +58,16 @@ export function DailyActivity({ tracker, open }: { tracker: Tracker; open: (revi
 
   return <>
     <div className="page-heading"><h1>Daily Activity</h1><span className="pill activity-period">Past 12 months</span></div>
-    <Section title="Activity calendar" className="activity-panel" detail={active.length + (active.length === 1 ? ' active day' : ' active days')}
-      action={<div className="activity-legend">
-        <span><i /> No activity</span><span><i className="active" /> Active</span>
-      </div>}>
+    <Section title="Activity calendar" icon={<CalendarCheck size={20} />} className="activity-panel"
+      action={<input aria-label="Activity date" type="date" value={selected} min={start} max={today}
+        onChange={event => {
+          const date = event.currentTarget.value
+          if (dateValid(date) && date >= start && date <= today) select(date)
+        }} />}>
+      <div className="activity-summary">
+        <strong>{active.length + (active.length === 1 ? ' active day' : ' active days')}</strong>
+        <div className="activity-legend"><span><i /> No activity</span><span><i className="active" /> Active</span></div>
+      </div>
       <div className="activity-year" role="group" aria-label="Past 12 months of activity">
         <div className="activity-weekdays" aria-hidden="true">{weekdayNames.map((day, index) => <span key={index}>{day}</span>)}</div>
         <div className="activity-weeks" style={{ gridTemplateColumns: 'repeat(' + weeks.length + ', var(--activity-cell-size))' }}
@@ -99,21 +105,22 @@ export function DailyActivity({ tracker, open }: { tracker: Tracker; open: (revi
           labels={{ labelDayButton: date => dayName(dateKey(date)) + (dates.has(dateKey(date)) ? ' · Active' : ' · No activity') }} />
       </div>
     </Section>
-    <Section title={dayName(selected)} className="activity-detail">
-      {detail ? <div className="two-col">
-        <div><h3>Completed revisions <span className="pill">{detail.revisions.length}</span></h3>
-          {detail.revisions.length ? detail.revisions.map(({revision, completion}) =>
-            <RevisionRow key={revision.id} revision={revision} completion={completion} open={() => open(revision)} showStatus />)
-            : <p className="activity-empty">No completed revisions</p>}
-        </div>
-        <div><h3>Newly solved <span className="pill">{detail.solved.length}</span></h3>
-          {detail.solved.length ? detail.solved.map(problem => <div className="revision-row" key={problem.number}>
-            <span className="row-symbol done"><Check size={16} /></span>
-            <span className="row-name"><strong>{problem.name}</strong><small>#{problem.number}</small></span>
-            <DifficultyLabel difficulty={problem.difficulty} />
-          </div>) : <p className="activity-empty">No solved problems registered</p>}
-        </div>
-      </div> : <Empty title="No activity recorded for this date" />}
-    </Section>
+    <div className="activity-date-heading"><CalendarDays size={19} /><h2>{dayName(selected)}</h2></div>
+    {detail ? <div className="two-col activity-detail">
+      <Section title="Completed revisions" icon={<CircleCheck size={20} />} action={<span className="pill">{detail.revisions.length}</span>}>
+        {detail.revisions.length ? <DataTable label="Completed revisions" columns={['Problem', 'Time taken', 'Recall']} className="queue-table">
+          {detail.revisions.map(({ revision, completion }) => <tr key={revision.id}>
+            <th scope="row"><button className="table-action" onClick={() => open(revision)}><ProblemName {...revision} /><ArrowRight size={15} /></button></th>
+            <td>{completion.minutes} min</td><td className="score">{score(completion.checks)} / 8</td>
+          </tr>)}
+        </DataTable> : <p className="activity-empty">No completed revisions</p>}
+      </Section>
+      <Section title="Newly solved" icon={<PlusCircle size={20} />} action={<span className="pill">{detail.solved.length}</span>}>
+        {detail.solved.length ? <DataTable label="Newly solved problems" columns={['Problem', 'Difficulty']} className="queue-table">
+          {detail.solved.map(problem => <tr key={problem.number}><th scope="row"><ProblemName {...problem} /></th>
+            <td><DifficultyLabel difficulty={problem.difficulty} /></td></tr>)}
+        </DataTable> : <p className="activity-empty">No solved problems registered</p>}
+      </Section>
+    </div> : <div className="panel"><Empty title="No activity recorded for this date" /></div>}
   </>
 }

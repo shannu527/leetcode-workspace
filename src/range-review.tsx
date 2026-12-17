@@ -45,14 +45,13 @@ export function ReviewDatePicker({ date, range, selectDate, selectRange }: {
     function positionCalendar() {
       const anchor = trigger.current?.getBoundingClientRect()
       if (!anchor || !calendar) return
-      const height = calendar.getBoundingClientRect().height
+      const height = calendar.scrollHeight + 2
+      const top = document.querySelector('.topbar')?.getBoundingClientRect().bottom ?? 0
       const below = window.innerHeight - anchor.bottom - 6
-      const above = anchor.top - 6
-      calendar.dataset.placement = below < height && above > below ? 'above' : 'below'
-      const bounds = calendar.getBoundingClientRect()
-      if (bounds.top < 0 || bounds.bottom > window.innerHeight) {
-        calendar.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-      }
+      const above = anchor.top - top - 6
+      const placeAbove = below < height && above > below
+      calendar.dataset.placement = placeAbove ? 'above' : 'below'
+      calendar.style.maxHeight = Math.max(0, placeAbove ? above : below) + 'px'
     }
     positionCalendar()
     window.addEventListener('resize', positionCalendar)

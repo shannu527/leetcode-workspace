@@ -2,7 +2,7 @@ import { type ApiError, googleRequest, type Session } from './google'
 import { combinedCatalog } from './catalog'
 import {
   type AssessmentMarks, type Completion, type Draft, type RecallNotes, type RevisionTimer, type SavedTimer, type SavedProgress, type Problem, type Registration, type ReviewDraft, type SavedReview, type Tracker, type Week,
-  dateValid, eligible, isCodingResult, isSlow, score, timing, todayAt, tracked, validPartialRecall, validRecallNotes, validateDraft, validatePlan, ZONE,
+  dateValid, eligible, isCodingResult, isSlow, REVISION_STAGES, score, timing, todayAt, tracked, validPartialRecall, validRecallNotes, validRevisionTiming, validateDraft, validatePlan, ZONE,
 } from './model'
 
 const DRIVE = 'https://www.googleapis.com/drive/v3'
@@ -57,7 +57,7 @@ function checks(sheetId: number, start: number, end: number, rows: number) {
   } }
 }
 const settings = [
-  { title: '_Events', header: ['Revision ID', 'Attempt', ...columns.slice(3, 24), 'Slow', 'Viewed answer', 'Recall notes (JSON)', 'Partially right (JSON)', 'Coding result', 'Initial review notes (JSON)'] },
+  { title: '_Events', header: ['Revision ID', 'Attempt', ...columns.slice(3, 24), 'Slow', 'Viewed answer', 'Recall notes (JSON)', 'Partially right (JSON)', 'Coding result', 'Initial review notes (JSON)', 'Revision timing (JSON)'] },
   { title: '_Register', header: ['Solved Date', 'Problem No.', 'Problem Name', 'Difficulty', 'Attempt'] },
   { title: '_Drills', header: ['Week Start', 'Drill Date', 'Checkpoint Index', 'Completed'] },
   { title: '_Catalog', header: ['Problem No.', 'Problem Name', 'Difficulty', 'Official Slug'] },
@@ -90,9 +90,12 @@ export function decodeEvents(rows: Row[]) {
     if (partial !== undefined && !validPartialRecall(partial, checks, followups)) {
       throw new Error('The tracker contains invalid partial recall marks for a revision.')
     }
+    const revisionTiming: unknown = row[29] ? JSON.parse(text(row[29])) : undefined
+    if (revisionTiming !== undefined && !validRevisionTiming(revisionTiming)) throw new Error('The tracker contains invalid revision timing.')
     completions[id] = {
       id, attempt: text(row[1]), predicted, checks, followups, minutes, actualDate: row[19],
       notes: text(row[20]), peeked: bool(row[24]), recallNotes, partial, codingResult: isCodingResult(row[27]) ? row[27] : undefined,
+      revisionTiming,
     }
   }
   return completions
@@ -187,7 +190,10 @@ function decodeProgress(rows: Row[], completions: Record<string, Completion>) {
 const TIMER_PREFIX = 'timer:'
 function validTimer(timer: RevisionTimer) {
   return Number.isSafeInteger(timer.elapsedMs) && timer.elapsedMs >= 0 &&
-    (timer.startedAt === null || Number.isSafeInteger(timer.startedAt) && timer.startedAt >= 0)
+    (timer.startedAt === null || Number.isSafeInteger(timer.startedAt) && timer.startedAt >= 0) &&
+    (timer.stopped === undefined || typeof timer.stopped === 'boolean' && (!timer.stopped || timer.startedAt === null)) &&
+    (timer.stage === undefined || timer.stage && Object.hasOwn(REVISION_STAGES, timer.stage.active) &&
+      validRevisionTiming({ elapsedMs: timer.elapsedMs, stages: timer.stage.times }))
 }
 function decodeTimers(rows: Row[], completions: Record<string, Completion>) {
   const timers: Record<string, SavedTimer> = Object.create(null)
@@ -295,7 +301,7 @@ export class SheetsRepository {
     const metadata = await this.metadata(id)
     const tabs = metadata.sheets.map(s => s.properties).filter(t => /^Week \d+$/.test(t.title))
     const [config, events, register, drills, catalog, ...weeks] = await this.ranges(id, [
-      "'_Config'!A1:B1", "'_Events'!A2:AC", "'_Register'!A2:E", "'_Drills'!A2:D", "'_Catalog'!A2:D",
+      "'_Config'!A1:B1", "'_Events'!A2:AD", "'_Register'!A2:E", "'_Drills'!A2:D", "'_Catalog'!A2:D",
       ...tabs.map(tab => quoted(tab.title) + '!A2:AF'),
     ])
     if (text(config.values?.[0]?.[1]) !== VERSION) throw new Error('The workbook schema version is unsupported.')
@@ -365,7 +371,7 @@ export class SheetsRepository {
     throw failure ?? new Error('Google Sheets did not confirm this progress save. Sync before retrying.')
   }
 
-  async save(id: string, completion: Completion, expectedSlot: string, progressBase: string, initialReview?: RecallNotes) {
+  async save(id: string, completion: Completion, expectedSlot: string, progressBase: string, initialReview?: RecallNotes, timerBase = '') {
     await this.privateFile(id)
     const before = await this.load(id)
     const previous = before.completions[completion.id]
@@ -374,6 +380,7 @@ export class SheetsRepository {
         id: completion.id, attempt: completion.attempt, predicted: completion.predicted, checks: completion.checks,
         followups: completion.followups, minutes: completion.minutes, actualDate: completion.actualDate,
         notes: completion.notes, peeked: completion.peeked, recallNotes: completion.recallNotes, partial: completion.partial, codingResult: completion.codingResult,
+        revisionTiming: completion.revisionTiming,
       })) return before
       throw new Error('This revision was saved elsewhere. Sync to view the confirmed revision.')
     }
@@ -382,6 +389,8 @@ export class SheetsRepository {
     if ((before.progress?.[completion.id]?.version ?? '') !== progressBase) {
       throw new Error('Progress changed on another device. Sync and reopen the revision before completing it.')
     }
+    if ((before.timers?.[completion.id]?.version ?? '') !== timerBase) throw new Error('The timer changed on another device. Sync before completing the revision.')
+    if (completion.revisionTiming && !validRevisionTiming(completion.revisionTiming)) throw new Error('The saved revision timing is invalid.')
     if (initialReview && !validRecallNotes(initialReview)) throw new Error('Use up to 1,000 characters per review note.')
     const validation = validateDraft(completion, revision, before)
     if (validation) throw new Error(validation)
@@ -390,13 +399,14 @@ export class SheetsRepository {
     }
     let failure: unknown
     try {
-      await this.append(id, '_Events', 'AC', [
+      await this.append(id, '_Events', 'AD', [
         revision.id, completion.attempt, completion.predicted, ...completion.checks, score(completion.checks),
         ...completion.followups, score(completion.followups), completion.minutes, completion.actualDate, completion.notes,
         completion.predicted - score(completion.checks), timing(completion.actualDate, revision.date), isSlow(completion, revision), completion.peeked,
         completion.recallNotes ? JSON.stringify(completion.recallNotes) : '',
         completion.partial?.length ? JSON.stringify(completion.partial) : '',
         completion.codingResult ?? '', initialReview ? JSON.stringify(initialReview) : '',
+        completion.revisionTiming ? JSON.stringify(completion.revisionTiming) : '',
       ])
     } catch (error) { failure = error }
     const after = await this.load(id)

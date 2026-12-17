@@ -16,12 +16,25 @@ export function Notice({ children, kind = 'info' }: { children: ReactNode; kind?
     {kind === 'success' ? <Check size={17} /> : <CircleAlert size={17} />}<div>{children}</div>
   </div>
 }
-export function Section({ title, detail, action, children, className = '' }: {
-  title: string; detail?: string; action?: ReactNode; children: ReactNode; className?: string
+export function Section({ title, icon, detail, action, children, className = '' }: {
+  title: string; icon?: ReactNode; detail?: string; action?: ReactNode; children: ReactNode; className?: string
 }) {
   return <section className={'panel ' + className}>
-    <header className="section-head"><div><h2>{title}</h2>{detail && <p>{detail}</p>}</div>{action}</header>{children}
+    <header className="section-head"><div><h2>{icon}{title}</h2>{detail && <p>{detail}</p>}</div>{action}</header>{children}
   </section>
+}
+export function DataTable({ label, columns, children, className = '' }: {
+  label: string; columns: readonly string[]; children: ReactNode; className?: string
+}) {
+  return <div className="table-scroll">
+    <table className={'data-table ' + className} aria-label={label}>
+      <thead><tr>{columns.map((column, index) => <th key={index} scope="col">{column}</th>)}</tr></thead>
+      <tbody>{children}</tbody>
+    </table>
+  </div>
+}
+export function ProblemName({ number, name }: { number: number; name: string }) {
+  return <span className="problem-name"><small>#{number}</small><strong>{name}</strong></span>
 }
 export function RevisionRow({ revision, completion, open, showStatus }: {
   revision: Revision; completion?: Completion; open: () => void; showStatus?: boolean
