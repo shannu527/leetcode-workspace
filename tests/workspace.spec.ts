@@ -555,6 +555,8 @@ test('streams dictation into notes, follows the cursor, and preserves text on in
       result = (event: Event) => this.onresult?.((event as CustomEvent<FixtureResult>).detail)
       denied = () => this.onerror?.({ error: 'not-allowed' })
       networkFailed = () => this.onerror?.({ error: 'network' })
+      silent = () => this.onerror?.({ error: 'no-speech' })
+      ended = () => this.onend?.()
       start() {
         if (this.phrases.length) {
           document.documentElement.dataset.dictationHints = this.phrases.map(hint => hint.phrase).join(',')
@@ -567,6 +569,8 @@ test('streams dictation into notes, follows the cursor, and preserves text on in
         window.addEventListener('fixture-speech-result', this.result)
         window.addEventListener('fixture-microphone-denied', this.denied)
         window.addEventListener('fixture-speech-network-error', this.networkFailed)
+        window.addEventListener('fixture-speech-silence', this.silent)
+        window.addEventListener('fixture-speech-ended', this.ended)
         this.onstart?.()
       }
       stop() { this.abort(); this.onend?.() }
@@ -574,6 +578,8 @@ test('streams dictation into notes, follows the cursor, and preserves text on in
         window.removeEventListener('fixture-speech-result', this.result)
         window.removeEventListener('fixture-microphone-denied', this.denied)
         window.removeEventListener('fixture-speech-network-error', this.networkFailed)
+        window.removeEventListener('fixture-speech-silence', this.silent)
+        window.removeEventListener('fixture-speech-ended', this.ended)
       }
     }
     Object.defineProperty(window, 'SpeechRecognitionPhrase', { value: class { constructor(readonly phrase: string) {} } })
@@ -613,14 +619,17 @@ test('streams dictation into notes, follows the cursor, and preserves text on in
   await page.getByRole('button', { name: 'Dictate Q1 recall note', exact: true }).click()
   await speak('Captured before interruption.', false)
   await page.evaluate(() => window.dispatchEvent(new Event('fixture-speech-network-error')))
-  await expect(page.getByText(/Speech recognition could not reach the browser’s speech service/)).toBeVisible()
+  await expect(page.getByText('Listening…', { exact: true })).toBeVisible()
   const followupRecall = page.getByRole('textbox', { name: 'Q1 recall note', exact: true })
   await expect(followupRecall).toHaveValue('Captured before interruption.')
+  await speak('Continued after reconnecting.', true)
+  await expect(followupRecall).toHaveValue('Captured before interruption. Continued after reconnecting.')
   await followupRecall.clear()
-  await page.getByRole('button', { name: 'Dictate Q1 recall note', exact: true }).click()
-  await page.getByRole('button', { name: 'Stop dictation for Q1 recall note', exact: true }).click()
+  await page.evaluate(() => window.dispatchEvent(new Event('fixture-speech-silence')))
+  await expect(page.getByText('Listening…', { exact: true })).toBeVisible()
+  await page.evaluate(() => window.dispatchEvent(new Event('fixture-speech-ended')))
+  await expect(page.getByText('Listening…', { exact: true })).toBeVisible()
 
-  await page.getByRole('button', { name: 'Dictate Q1 recall note', exact: true }).click()
   await speak('Return both', false)
   await expect(followupRecall).toHaveValue('Return both')
   await followupRecall.press('Home')
@@ -671,6 +680,7 @@ test('streams dictation into notes, follows the cursor, and preserves text on in
   await checkpointNote.press('ArrowRight')
   await checkpointNote.press('Control+Shift+ArrowRight')
   await page.getByRole('button', { name: 'Dictate Checkpoint recall note', exact: true }).click()
+  await expect(page.getByText('Listening…', { exact: true })).toBeVisible()
   await speak('remind', false)
   await expect(checkpointNote).toHaveValue('Typed remind. Try every pair.')
   await speak('reminder', true)

@@ -19,14 +19,15 @@ type Recognition = {
 }
 type RecognitionConstructor = new () => Recognition
 type Capture = {
-  recognition: Recognition
   field: string
-  finalized: Set<number>
-  interim: string
   update: SpeechUpdate
+  vocabulary: readonly string[]
+  recognition?: Recognition
+  interim: string
+  failures: number
   stopping: boolean
   stopTimer?: number
-  retryTimer?: number
+  restartTimer?: number
 }
 
 function recognitionConstructor() {
@@ -37,10 +38,10 @@ function recognitionConstructor() {
   return browser.SpeechRecognition ?? browser.webkitSpeechRecognition
 }
 
-function clearCapture(capture: Capture) {
-  window.clearTimeout(capture.stopTimer)
-  window.clearTimeout(capture.retryTimer)
+function releaseRecognition(capture: Capture) {
   const recognition = capture.recognition
+  if (!recognition) return
+  capture.recognition = undefined
   recognition.onstart = recognition.onresult = recognition.onerror = recognition.onend = null
   try { recognition.abort() } catch { /* The browser may have already closed the microphone. */ }
 }
@@ -48,27 +49,33 @@ function clearCapture(capture: Capture) {
 export function useDictation() {
   const running = useRef<Capture | undefined>(undefined)
   const hintsUnsupported = useRef(false)
-  const [state, setState] = useState<{ field: string; phase: 'starting' | 'listening' | 'stopping' }>()
+  const [state, setState] = useState<{ field: string; phase: 'starting' | 'listening' | 'reconnecting' | 'stopping' }>()
   const [message, setMessage] = useState<{ field: string; text: string }>()
   const available = Boolean(recognitionConstructor())
 
-  useEffect(() => {
-    function closeInBackground() {
-      if (document.visibilityState === 'hidden') stop()
-    }
-    document.addEventListener('visibilitychange', closeInBackground)
-    return () => {
-      document.removeEventListener('visibilitychange', closeInBackground)
-      if (running.current) clearCapture(running.current)
-      running.current = undefined
-    }
+  useEffect(() => () => {
+    const capture = running.current
+    if (!capture) return
+    running.current = undefined
+    window.clearTimeout(capture.restartTimer)
+    window.clearTimeout(capture.stopTimer)
+    releaseRecognition(capture)
   }, [])
+
+  function preserveInterim(capture: Capture) {
+    if (!capture.interim) return
+    const text = capture.interim
+    capture.interim = ''
+    capture.update(text, '')
+  }
 
   function finish(capture: Capture, reason: string) {
     if (running.current !== capture) return
     running.current = undefined
-    clearCapture(capture)
-    if (capture.interim) capture.update(capture.interim, '')
+    window.clearTimeout(capture.restartTimer)
+    window.clearTimeout(capture.stopTimer)
+    releaseRecognition(capture)
+    preserveInterim(capture)
     setState(undefined)
     setMessage({ field: capture.field, text: reason })
   }
@@ -77,103 +84,116 @@ export function useDictation() {
     const capture = running.current
     if (!capture || capture.stopping) return
     capture.stopping = true
-    setState(current => current ? { ...current, phase: 'stopping' } : undefined)
+    const recognition = capture.recognition
+    if (!recognition) {
+      finish(capture, 'Dictation stopped.')
+      return
+    }
+    setState({ field: capture.field, phase: 'stopping' })
     capture.stopTimer = window.setTimeout(() => finish(capture, 'Dictation stopped.'), 2500)
-    try { capture.recognition.stop() } catch { finish(capture, 'Dictation stopped.') }
+    try { recognition.stop() } catch { finish(capture, 'Dictation stopped.') }
   }
 
-  function start(field: string, update: SpeechUpdate, vocabulary: readonly string[], retry = true) {
-    if (running.current) return
+  function reconnect(capture: Capture, delay: number) {
+    releaseRecognition(capture)
+    preserveInterim(capture)
+    setState({ field: capture.field, phase: 'reconnecting' })
+    capture.restartTimer = window.setTimeout(() => connect(capture), delay)
+  }
+
+  function connect(capture: Capture) {
+    if (running.current !== capture || capture.stopping) return
     const SpeechRecognition = recognitionConstructor()
-    if (!SpeechRecognition) return
+    if (!SpeechRecognition) {
+      finish(capture, 'Speech recognition is unavailable in this browser.')
+      return
+    }
+
     let recognition: Recognition
     try { recognition = new SpeechRecognition() }
-    catch { setMessage({ field, text: 'The microphone could not start. Try keyboard dictation.' }); return }
-    const capture: Capture = { recognition, field, finalized: new Set(), interim: '', update, stopping: false }
+    catch { finish(capture, 'The microphone could not start. Try keyboard dictation.'); return }
+    capture.recognition = recognition
+    const finalized = new Set<number>()
+    const started = performance.now()
+    const isCurrent = () => running.current === capture && capture.recognition === recognition
     recognition.continuous = true
     recognition.interimResults = true
     recognition.lang = navigator.language || 'en-US'
+
     const Phrase = (window as Window & { SpeechRecognitionPhrase?: new (phrase: string, boost: number) => SpeechPhrase }).SpeechRecognitionPhrase
     let usingHints = false
-    if (!hintsUnsupported.current && Phrase && vocabulary.length && 'phrases' in recognition) {
+    if (!hintsUnsupported.current && Phrase && capture.vocabulary.length && 'phrases' in recognition) {
       try {
-        recognition.phrases = vocabulary.map(phrase => new Phrase(phrase, 3))
+        recognition.phrases = capture.vocabulary.map(phrase => new Phrase(phrase, 3))
         usingHints = true
-      } catch { /* This browser can still recognize speech without hints. */ }
+      } catch { hintsUnsupported.current = true }
     }
-    running.current = capture
-    setMessage(undefined)
-    setState({ field, phase: 'starting' })
+    function retry(error?: string) {
+      if (!isCurrent()) return
+      if (capture.stopping) {
+        finish(capture, 'Dictation stopped.')
+        return
+      }
+      if (usingHints && (error === 'phrases-not-supported' || error === 'aborted' || error === 'startup')) {
+        hintsUnsupported.current = true
+      }
+      // Reopen promptly after a normal browser timeout. Back off when starts fail repeatedly.
+      if (performance.now() - started > 2000 || finalized.size) capture.failures = 0
+      const delay = Math.min(4000, 150 * 2 ** capture.failures)
+      capture.failures += 1
+      reconnect(capture, delay)
+    }
 
     recognition.onstart = () => {
-      if (running.current === capture && !capture.stopping) setState({ field, phase: 'listening' })
+      if (isCurrent() && !capture.stopping) setState({ field: capture.field, phase: 'listening' })
     }
     recognition.onresult = event => {
-      if (running.current !== capture) return
+      if (!isCurrent()) return
       const final: string[] = []
       const interim: string[] = []
       for (let i = 0; i < event.results.length; i++) {
         const result = event.results[i]
         if (!result.isFinal) interim.push(result[0].transcript)
-        else if (!capture.finalized.has(i)) {
-          capture.finalized.add(i)
+        else if (!finalized.has(i)) {
+          finalized.add(i)
           final.push(result[0].transcript)
         }
       }
       const text = final.join(' ').trim()
       const preview = interim.join(' ').trim()
       if (!text && !preview) return
+      capture.failures = 0
       capture.interim = preview
-      update(text, preview)
+      capture.update(text, preview)
     }
     recognition.onerror = ({ error }) => {
-      if (running.current !== capture) return
-      const interrupted = 'Dictation stopped unexpectedly. Tap the microphone to try again, or use your keyboard’s dictation.'
-      const retryWithoutHints = usingHints && error === 'phrases-not-supported'
-      if (retryWithoutHints) hintsUnsupported.current = true
-      if ((error === 'aborted' || retryWithoutHints) && retry && !capture.stopping && !capture.finalized.size && !capture.interim && document.visibilityState === 'visible') {
-        capture.retryTimer = window.setTimeout(() => finish(capture, interrupted), 1500)
-        recognition.onend = () => {
-          if (running.current !== capture) return
-          if (capture.stopping || document.visibilityState !== 'visible') {
-            finish(capture, 'Dictation stopped.')
-            return
-          }
-          clearCapture(capture)
-          running.current = undefined
-          start(field, update, [], false)
-        }
+      if (!isCurrent()) return
+      if (error === 'no-speech' || error === 'aborted' || error === 'network' || (usingHints && error === 'phrases-not-supported')) {
+        retry(error)
         return
       }
       const reason = error === 'not-allowed' || error === 'service-not-allowed'
         ? 'Microphone access is unavailable. Allow microphone access for this site in your browser settings.'
         : error === 'audio-capture'
           ? 'No microphone was detected. Check that your microphone is connected and available to this browser.'
-          : error === 'network'
-            ? 'Speech recognition could not reach the browser’s speech service. Check your connection and try again, or use your keyboard’s dictation.'
-            : error === 'no-speech'
-              ? 'No speech was detected. Tap the microphone to try again.'
-              : interrupted
+          : 'Speech recognition is unavailable. Try the microphone again or use your keyboard’s dictation.'
       finish(capture, capture.stopping ? 'Dictation stopped.' : reason)
     }
-    recognition.onend = () => {
-      if (running.current !== capture) return
-      if (!capture.stopping && !capture.interim && capture.finalized.size > 0 && document.visibilityState === 'visible') {
-        capture.finalized.clear()
-        setState({ field, phase: 'starting' })
-        try { recognition.start(); return } catch { /* Some browsers need a fresh tap to continue. */ }
-      }
-      finish(capture, capture.stopping ? 'Dictation stopped.' : 'Dictation ended. Tap the microphone to continue.')
-    }
+    recognition.onend = () => retry()
     try { recognition.start() }
-    catch {
-      if (!usingHints || !retry) finish(capture, 'The microphone could not start. Try again or use keyboard dictation.')
-      else {
-        clearCapture(capture)
-        running.current = undefined
-        start(field, update, [], false)
-      }
+    catch (error) {
+      if (usingHints || error instanceof DOMException && error.name === 'InvalidStateError') retry('startup')
+      else finish(capture, 'The microphone could not start. Try again or use keyboard dictation.')
     }
+  }
+
+  function start(field: string, update: SpeechUpdate, vocabulary: readonly string[]) {
+    if (running.current) return
+    const capture: Capture = { field, update, vocabulary, interim: '', failures: 0, stopping: false }
+    running.current = capture
+    setMessage(undefined)
+    setState({ field, phase: 'starting' })
+    connect(capture)
   }
 
   return { available, state, message, start, stop }

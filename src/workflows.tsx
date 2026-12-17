@@ -24,6 +24,7 @@ function PartialRecallIcon() {
 
 type NoteSelection = { start: number; end: number }
 type InterimSpan = NoteSelection & { caret: number }
+type LiveNote = { editor: HTMLTextAreaElement; interim?: InterimSpan; editedInterim: boolean }
 
 function writeSpeech(editor: HTMLTextAreaElement, text: string, update: (value: string) => void, interim?: InterimSpan): InterimSpan | undefined {
   const { value, selectionStart, selectionEnd, maxLength } = editor
@@ -76,7 +77,7 @@ export function Recall({
   const reviewNotes = draft.review?.notes ?? review?.notes ?? emptyRecallNotes()
   const voice = useDictation()
   const selections = useRef<Record<string, NoteSelection>>({})
-  const dictationEditor = useRef<HTMLTextAreaElement>(undefined)
+  const dictationEditor = useRef<LiveNote>(undefined)
   const [expanded, setExpanded] = useState<Record<string, boolean>>({})
   const noteDrag = useRef<{ pointer: number; startY: number; height: number; direction: number; note: HTMLTextAreaElement }>(undefined)
   const writingDisabled = busy || !canSave || Boolean(voice.state)
@@ -135,17 +136,17 @@ export function Recall({
       const selection = selections.current[field] ?? { start: note.length, end: note.length }
       editor.focus({ preventScroll: true })
       editor.setSelectionRange(selection.start, selection.end)
-      dictationEditor.current = editor
-
-      let interim: InterimSpan | undefined
+      const live: LiveNote = { editor, editedInterim: false }
+      dictationEditor.current = live
       voice.start(field, (finalText, interimText) => {
-        if (dictationEditor.current !== editor) return
+        if (dictationEditor.current !== live) return
         const apply = (text: string) => update(() => text)
         if (finalText) {
-          writeSpeech(editor, finalText, apply, interim)
-          interim = undefined
+          if (!live.editedInterim) writeSpeech(editor, finalText, apply, live.interim)
+          live.interim = undefined
+          live.editedInterim = false
         }
-        if (interimText) interim = writeSpeech(editor, interimText, apply, interim)
+        if (interimText && !live.editedInterim) live.interim = writeSpeech(editor, interimText, apply, live.interim)
         selections.current[field] = { start: editor.selectionStart, end: editor.selectionEnd }
       }, [revision.name, ...codingVocabulary])
     }
@@ -162,9 +163,20 @@ export function Recall({
             }}
             onChange={event => {
               const { value: text, selectionStart: start, selectionEnd: end } = event.currentTarget
-              if (microphone) {
-                dictationEditor.current = undefined
-                voice.stop()
+              const live = dictationEditor.current
+              const interim = live?.interim
+              if (microphone && live?.editor === event.currentTarget && interim) {
+                const speech = note.slice(interim.start, interim.end)
+                const shift = text.length - note.length
+                if (text.slice(interim.start, interim.end) !== speech) {
+                  if (text.slice(interim.start + shift, interim.end + shift) === speech) {
+                    live.interim = { start: interim.start + shift, end: interim.end + shift, caret: interim.caret + shift }
+                  } else {
+                    // Speech may revise provisional words, but an explicit edit takes precedence.
+                    live.interim = undefined
+                    live.editedInterim = true
+                  }
+                }
               }
               selections.current[field] = { start, end }
               update(() => text)
@@ -199,7 +211,7 @@ export function Recall({
         </div>
       </div>
       {microphone && <div className="dictation-status">
-        <span role="status">{microphone.phase === 'listening' ? 'Listening…' : microphone.phase === 'starting' ? 'Starting microphone…' : 'Finishing…'}</span>
+        <span role="status">{microphone.phase === 'listening' ? 'Listening…' : microphone.phase === 'starting' ? 'Starting microphone…' : microphone.phase === 'reconnecting' ? 'Reconnecting microphone…' : 'Finishing…'}</span>
         {note.length >= maxLength && <p>This note has reached its character limit.</p>}
       </div>}
       {voice.message?.field === field && <p className="dictation-message" role="status">{voice.message.text}</p>}
