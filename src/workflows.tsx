@@ -1,15 +1,16 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ChangeEvent, KeyboardEvent, SetStateAction } from 'react'
 import { flushSync } from 'react-dom'
-import { ArrowRight, Check, ChevronLeft, Clipboard, Clock3, Download, ExternalLink, FileUp, Hourglass, Info, ListChecks, Maximize2, Mic, Minimize2, Save, Search, Square, Video, X } from 'lucide-react'
+import { ArrowRight, Check, ChevronLeft, Clipboard, Clock3, Download, ExternalLink, FileUp, Highlighter, Hourglass, Info, ListChecks, Maximize2, Mic, Minimize2, Save, Search, Square, Video, X } from 'lucide-react'
 import { combinedCatalog, searchCatalog } from './catalog'
 import {
-  type Completion, type Draft, type Problem, type Registration, type Revision, type SavedReview, type SavedTimer, type Tracker,
+  type Completion, type Draft, type Problem, type RecallHighlight, type Registration, type Revision, type SavedReview, type SavedTimer, type Tracker,
   activeRevisions, addDays, aggregate, CHECKPOINTS, CHECKPOINT_RECALL_LIMIT, CODING_RESULTS, type CodingResult, dateLabel, dateRange, dateValid, daysOf, emptyRecallNotes, FOLLOW_UPS, hasRecallNotes, isSlow, RECALL_NOTE_LIMIT,
-  mockCandidate, pending, recallPoint, recommendations, score, timerElapsed, timerMinutes, todayAt, tracked, validatePlan, weakest,
+  mockCandidate, pending, RECALL_HIGHLIGHT_LIMIT, recallPoint, recommendations, score, timerElapsed, timerMinutes, todayAt, tracked, validatePlan, weakest,
 } from './model'
 import { CompletionStatus, DifficultyLabel, Empty, format, Notice, RevisionRow, Section } from './ui'
 import { useDictation } from './dictation'
+import { addRecallHighlight, moveRecallHighlights, RecallHighlighter } from './recall-highlights'
 
 export function freshDraft(date = todayAt()): Draft {
   return { predicted: null, checks: Array<boolean>(8).fill(false), followups: Array<boolean>(5).fill(false), minutes: null, notes: '', actualDate: date, peeked: false }
@@ -74,6 +75,9 @@ export function Recall({
   const checkpointLabels = CHECKPOINTS.map((label, i) => 'C' + (i + 1) + '. ' + label)
   const checkpointRecall = notes.checkpointRecall ?? notes.checkpoints.flatMap((note, i) =>
     note.trim() ? [checkpointLabels[i] + ': ' + note] : []).join('\n\n')
+  const highlights = notes.checkpointHighlights ?? []
+  const [reviewHighlightMode, setReviewHighlightMode] = useState<boolean>()
+  const reviewingHighlights = reviewHighlightMode ?? highlights.length > 0
   const reviewNotes = draft.review?.notes ?? review?.notes ?? emptyRecallNotes()
   const voice = useDictation()
   const selections = useRef<Record<string, NoteSelection>>({})
@@ -81,6 +85,30 @@ export function Recall({
   const [expanded, setExpanded] = useState<Record<string, boolean>>({})
   const noteDrag = useRef<{ pointer: number; startY: number; height: number; direction: number; note: HTMLTextAreaElement }>(undefined)
   const writingDisabled = busy || !canSave || Boolean(voice.state)
+  function saveHighlights(checkpointHighlights: RecallHighlight[]) {
+    change(current => ({ ...current, recallNotes: {
+      ...(current.recallNotes ?? emptyRecallNotes()), checkpointRecall, checkpointHighlights,
+    } }))
+  }
+  function reviewHighlights() {
+    const selection = selections.current['checkpoint-recall']
+    if (selection && selection.start < selection.end && selection.end <= checkpointRecall.length) {
+      const next = addRecallHighlight(highlights, [selection.start, selection.end])
+      if (next.length <= RECALL_HIGHLIGHT_LIMIT) saveHighlights(next)
+    }
+    setReviewHighlightMode(true)
+  }
+  function updateCheckpointRecall(update: (value: string) => string) {
+    change(current => {
+      const currentNotes = current.recallNotes ?? emptyRecallNotes()
+      const before = currentNotes.checkpointRecall ?? checkpointRecall
+      const after = update(before)
+      return { ...current, recallNotes: {
+        ...currentNotes, checkpointRecall: after,
+        checkpointHighlights: moveRecallHighlights(before, after, currentNotes.checkpointHighlights),
+      } }
+    })
+  }
   function resizeControl(field: string, label: string) {
     return <button type="button" className="dictation-button"
       aria-label={(expanded[field] ? 'Shrink ' : 'Expand ') + label} aria-expanded={Boolean(expanded[field])}
@@ -209,6 +237,10 @@ export function Recall({
             }} />)}
         </div>
         <div className="note-tools">
+          {field === 'checkpoint-recall' && <button type="button" className="dictation-button" aria-label="Highlight recall note"
+            disabled={disabled || Boolean(voice.state) || !note.trim()} onClick={reviewHighlights}>
+            <Highlighter size={16} aria-hidden="true" /> Highlight
+          </button>}
           {voice.available && !disabled && <button type="button" className="dictation-button"
             aria-label={(microphone ? 'Stop dictation for ' : 'Dictate ') + label}
             aria-pressed={Boolean(microphone)} title={microphone ? 'Stop dictation' : 'Dictate note'}
@@ -346,10 +378,10 @@ export function Recall({
       <div className="recall-assessment">
         <Section title="Recall checkpoints" action={<span className="pill">{score(value.checks)} / 8</span>}>
           <div className="checkpoint-recall">
-            {noteEditor('checkpoint-recall', 'Checkpoint recall note', checkpointRecall, locked,
-              update => change(current => ({ ...current, recallNotes: {
-                ...(current.recallNotes ?? emptyRecallNotes()), checkpointRecall: update(checkpointRecall),
-              } })), CHECKPOINT_RECALL_LIMIT, 6)}
+            {reviewingHighlights
+              ? <RecallHighlighter text={checkpointRecall} ranges={highlights} disabled={locked || Boolean(voice.state)}
+                change={saveHighlights} edit={() => setReviewHighlightMode(false)} />
+              : noteEditor('checkpoint-recall', 'Checkpoint recall note', checkpointRecall, locked, updateCheckpointRecall, CHECKPOINT_RECALL_LIMIT, 6)}
             {!completion && <div className="form-actions">
               <button type="button" className="button primary" disabled={writingDisabled} onClick={saveProgress}><Save size={16} /> Save progress</button>
             </div>}

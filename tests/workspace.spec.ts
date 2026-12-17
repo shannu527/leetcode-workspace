@@ -712,6 +712,49 @@ test('streams dictation into notes, follows the cursor, and preserves text on in
   expect(saved.reviewNotes.followups[0]).toBe('Explain why duplicate values can form a pair.')
 })
 
+test('saves, reopens and removes highlights in the checkpoint recall note', async ({ page }) => {
+  await connect(page)
+  await importWeek(page)
+  await enterRevision(page)
+  const recall = page.getByRole('textbox', { name: 'Checkpoint recall note', exact: true })
+  await recall.fill('Check each interval and then merge overlaps.')
+  await page.getByRole('button', { name: 'Complete revision', exact: true }).click()
+  await expect(page.getByText('Revision saved to your Google Sheet.')).toBeVisible()
+  await page.getByRole('button', { name: 'Highlight recall note' }).click()
+
+  const review = page.getByRole('region', { name: 'Recall note highlights' })
+  await review.evaluate(element => {
+    const wordStart = element.textContent!.indexOf('merge overlaps')
+    const range = document.createRange()
+    range.setStart(element.firstChild!, wordStart)
+    range.setEnd(element.firstChild!, wordStart + 'merge overlaps'.length)
+    const selection = window.getSelection()!
+    selection.removeAllRanges()
+    selection.addRange(range)
+  })
+  await page.getByRole('button', { name: 'Highlight selection', exact: true }).click()
+  await expect(review.locator('mark')).toHaveText('merge overlaps')
+  await page.getByRole('button', { name: 'Save changes', exact: true }).click()
+  await expect(page.getByText('Revision updates saved to your Google Sheet.')).toBeVisible()
+  await nav(page, 'Revision History')
+  await page.getByRole('button', { name: /Two Sum/ }).click()
+  await expect(review.locator('mark')).toHaveText('merge overlaps')
+
+  await page.getByRole('button', { name: 'Edit note', exact: true }).click()
+  await recall.fill('First, check each interval and then merge overlaps.')
+  await page.getByRole('button', { name: 'Highlight recall note' }).click()
+  await expect(review.locator('mark')).toHaveText('merge overlaps')
+  await review.locator('mark').evaluate(element => {
+    const range = document.createRange()
+    range.selectNodeContents(element)
+    const selection = window.getSelection()!
+    selection.removeAllRanges()
+    selection.addRange(range)
+  })
+  await page.getByRole('button', { name: 'Remove highlight', exact: true }).click()
+  await expect(review.locator('mark')).toHaveCount(0)
+})
+
 test('resumes progress without minutes and saves repeated edits after completion', async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write'])
   const google = await connect(page)

@@ -380,9 +380,14 @@ button.revision-row:hover { box-shadow: inset 0 0 0 1px var(--border); }
 .checkpoint-item .point-notes .check-option { background: transparent; border: 0; padding-inline: 0; }
 .checkpoint-item .result-options { display: flex; flex-wrap: wrap; }
 .checkpoint-recall { margin-bottom: 16px; }
+.recall-review { margin-bottom: 12px; }
+.recall-review-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.recall-review-toolbar .note-label { margin: 0; }
+.highlighted-recall-note { min-height: 100px; max-height: 50vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 9px 11px; border: 1px solid var(--border); border-radius: 8px; }
+.highlighted-recall-note mark { background: var(--partial); color: var(--partial-text); box-shadow: inset 0 -1px var(--partial-text); }
 .checkpoint-recall-entry > .note-label { align-self: center; margin: 0; }
 .checkpoint-recall-entry > .resizable-note { grid-row: 2; grid-column: 1 / -1; }
-.checkpoint-recall-entry .note-tools { grid-row: 1; grid-column: 2; grid-auto-flow: column; }
+.checkpoint-recall-entry .note-tools { grid-row: 1; grid-column: 2; display: flex; flex-wrap: wrap; justify-content: flex-end; }
 .checkpoint-recall-entry .note-tools .dictation-button { display: flex; gap: 5px; align-items: center; width: auto; padding-inline: 8px; }
 .point-note { min-width: 0; }
 .note-label { display: block; margin-bottom: 4px; color: var(--muted); font-size: 12px; font-weight: 650; }
@@ -396,6 +401,7 @@ button.revision-row:hover { box-shadow: inset 0 0 0 1px var(--border); }
 .recall-copy { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .recall-note-entry { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 5px; align-items: start; }
 .recall-note-entry textarea { scroll-margin-top: 75px; }
+.checkpoint-recall-entry { grid-template-columns: auto minmax(0, 1fr); }
 .note-tools { display: grid; gap: 4px; }
 .note-tools .dictation-button { height: 31px; width: 32px; }
 .resizable-note { position: relative; padding: 8px 6px 0; }

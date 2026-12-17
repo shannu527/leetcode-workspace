@@ -16,7 +16,9 @@ export type Revision = {
 export const FOLLOW_UPS = ['Q1', 'Q2', 'Q3', 'Q4', 'Q5'] as const
 export const RECALL_NOTE_LIMIT = 1000
 export const CHECKPOINT_RECALL_LIMIT = 12000
-export type RecallNotes = { checkpoints: string[]; followups: string[]; checkpointRecall?: string }
+export const RECALL_HIGHLIGHT_LIMIT = 200
+export type RecallHighlight = [start: number, end: number]
+export type RecallNotes = { checkpoints: string[]; followups: string[]; checkpointRecall?: string; checkpointHighlights?: RecallHighlight[] }
 export type SavedReview = { version: string; notes: RecallNotes }
 export type ReviewDraft = { baseVersion: string; attempt: string; notes: RecallNotes }
 
@@ -29,8 +31,19 @@ export function validRecallNotes(value: unknown): value is RecallNotes {
   const notes = value as Partial<RecallNotes>
   const valid = (items: unknown, size: number) => Array.isArray(items) && items.length === size &&
     items.every(item => typeof item === 'string' && item.length <= RECALL_NOTE_LIMIT)
-  return valid(notes.checkpoints, CHECKPOINTS.length) && valid(notes.followups, FOLLOW_UPS.length) &&
-    (notes.checkpointRecall === undefined || typeof notes.checkpointRecall === 'string' && notes.checkpointRecall.length <= CHECKPOINT_RECALL_LIMIT)
+  if (!valid(notes.checkpoints, CHECKPOINTS.length) || !valid(notes.followups, FOLLOW_UPS.length)) return false
+  const { checkpointRecall, checkpointHighlights } = notes
+  if (checkpointRecall !== undefined && (typeof checkpointRecall !== 'string' || checkpointRecall.length > CHECKPOINT_RECALL_LIMIT)) return false
+  if (checkpointHighlights === undefined) return true
+  if (!Array.isArray(checkpointHighlights) || checkpointHighlights.length > RECALL_HIGHLIGHT_LIMIT || checkpointRecall === undefined) return false
+  let previousEnd = 0
+  for (const range of checkpointHighlights) {
+    if (!Array.isArray(range) || range.length !== 2) return false
+    const [start, end] = range
+    if (!Number.isInteger(start) || !Number.isInteger(end) || start < previousEnd || end <= start || end > checkpointRecall.length) return false
+    previousEnd = end
+  }
+  return true
 }
 
 export function hasRecallNotes(notes?: RecallNotes) {
