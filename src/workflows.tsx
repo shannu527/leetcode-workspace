@@ -186,7 +186,8 @@ export function Recall({
       setCopyStatus({ id: revision.id, message: 'Clipboard unavailable. You can select and copy your notes.' })
     }
   }
-  function noteEditor(field: string, label: string, note: string, disabled: boolean, update: (transform: (value: string) => string) => void, maxLength = RECALL_NOTE_LIMIT, rows = 2) {
+  function noteEditor(field: string, label: string, note: string, disabled: boolean, update: (transform: (value: string) => string) => void,
+    { maxLength = RECALL_NOTE_LIMIT, rows = 2, dictation = true }: { maxLength?: number; rows?: number; dictation?: boolean } = {}) {
     const microphone = voice.state?.field === field ? voice.state : undefined
     const dictate = () => {
       if (microphone) { voice.stop(); return }
@@ -281,10 +282,10 @@ export function Recall({
             disabled={disabled || Boolean(voice.state) || !note.trim()} onClick={reviewHighlights}>
             <Pencil size={16} aria-hidden="true" /> Highlight
           </button>}
-          {voice.available && !disabled && <button type="button" className="dictation-button"
+          {dictation && voice.available && <button type="button" className="dictation-button"
             aria-label={(microphone ? 'Stop dictation for ' : 'Dictate ') + label}
             aria-pressed={Boolean(microphone)} title={microphone ? 'Stop dictation' : 'Dictate note'}
-            disabled={Boolean(voice.state && !microphone) || microphone?.phase === 'stopping'}
+            disabled={disabled || Boolean(voice.state && !microphone) || microphone?.phase === 'stopping'}
             onClick={dictate}>
             {microphone ? <Square size={15} aria-hidden="true" /> : <Mic size={17} aria-hidden="true" />}
             {field === 'checkpoint-recall' && (microphone ? 'Stop' : 'Dictate')}
@@ -358,11 +359,12 @@ export function Recall({
         </div>
         {kind === 'followups' && <div className="point-note">
           <label className="note-label" htmlFor={'recall-' + point}>Recall note</label>
-          {noteEditor('recall-' + point, label + ' recall note', note, locked, updateNote, RECALL_NOTE_LIMIT, 1)}
+          {noteEditor('recall-' + point, label + ' recall note', note, locked, updateNote, { rows: 1 })}
         </div>}
         <div className="point-note">
           <label className="note-label" htmlFor={'review-' + point}>Review note</label>
-          {noteEditor('review-' + point, label + ' review note', reviewNotes[noteKind][i], busy || (!completion && value.predicted === null), updateReview, RECALL_NOTE_LIMIT, 1)}
+          {noteEditor('review-' + point, label + ' review note', reviewNotes[noteKind][i], busy || (!completion && value.predicted === null), updateReview,
+            { rows: 1, dictation: kind === 'followups' })}
         </div>
         <fieldset className={'recall-result' + state} aria-label={label + ' recall result'}>
           <legend className="note-label">Recall result</legend>
@@ -474,7 +476,7 @@ export function Recall({
             {reviewingHighlights
               ? <RecallHighlighter text={checkpointRecall} ranges={highlights} disabled={locked || Boolean(voice.state)}
                 change={saveHighlights} edit={() => setReviewHighlightMode(false)} />
-              : noteEditor('checkpoint-recall', 'Checkpoint recall note', checkpointRecall, locked, updateCheckpointRecall, CHECKPOINT_RECALL_LIMIT, 2)}
+              : noteEditor('checkpoint-recall', 'Checkpoint recall note', checkpointRecall, locked, updateCheckpointRecall, { maxLength: CHECKPOINT_RECALL_LIMIT })}
           </div>
           <div className="assessment-head checkpoint-columns" aria-hidden="true"><span>#</span><span>Checkpoint</span><span>Review note</span><span>Recall result</span></div>
           <div className="check-list">{assessment('checks', checkpointLabels)}</div>
@@ -499,7 +501,7 @@ export function Recall({
               <div className="wide revision-note-field">
                 <label className="revision-notes-label" htmlFor="general">Revision notes</label>
                 {noteEditor('general', 'Revision notes', value.notes, locked,
-                  update => change(current => ({ ...current, notes: update(current.notes) })), 5000, 2)}
+                  update => change(current => ({ ...current, notes: update(current.notes) })), { maxLength: 5000 })}
               </div>
             </div>
             {completion && <div className="completion-details">

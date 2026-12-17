@@ -400,9 +400,10 @@
     background: radial-gradient(circle, var(--content-accent) 44%, transparent 47%);
   }
   @media (hover: hover) and (pointer: fine) {
-    .recall-item .point-note .note-tools { opacity: 0; }
-    .recall-item .point-note:is(:hover, :focus-within) .note-tools,
-    .recall-item .point-note:has(.note-expanded, .dictation-status) .note-tools { opacity: 1; }
+    .checkpoint-item .point-note .note-tools,
+    .followup-list .note-tools .dictation-button:not([aria-pressed]) { opacity: 0; }
+    .checkpoint-item .point-note:is(:hover, :focus-within, :has(.note-expanded)) .note-tools,
+    .followup-list .point-note:is(:hover, :focus-within, :has(.note-expanded)) .dictation-button:not([aria-pressed]) { opacity: 1; }
   }
   .followup-list:has(.recall-item:nth-child(4)):not(:has(.note-expanded)) { max-height: 159px; overflow: auto; scrollbar-width: thin; }
   .followup-list .point-notes { min-height: 45px; }
@@ -411,6 +412,7 @@
   .followup-list .result-choice::before { width: 14px; height: 14px; }
   .followup-list .recall-note-entry textarea { min-height: 38px; font-size: 13px; line-height: 16px; }
   .followup-list .point-note .note-tools { display: grid; }
+  .followup-list .note-tools .dictation-button[aria-pressed] { border-color: var(--content-rule); }
   .revision-coding .coding-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; }
   .revision-coding .coding-options .result-choice {
     color: var(--ink); background: transparent; border: 0; padding: 3px 8px; font-size: 13px; gap: 10px;
