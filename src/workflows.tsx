@@ -25,9 +25,10 @@ function PartialRecallIcon() {
 type NoteSelection = { start: number; end: number }
 type InterimSpan = NoteSelection & { caret: number }
 type LiveNote = { editor: HTMLTextAreaElement; interim?: InterimSpan; editedInterim: boolean }
+type NoteBuffer = { value: string; selection: NoteSelection; maxLength: number; scrollToEnd: boolean }
 
-function writeSpeech(editor: HTMLTextAreaElement, text: string, update: (value: string) => void, interim?: InterimSpan): InterimSpan | undefined {
-  const { value, selectionStart, selectionEnd, maxLength } = editor
+function writeSpeech(buffer: NoteBuffer, text: string, interim?: InterimSpan): InterimSpan | undefined {
+  const { value, selection: { start: selectionStart, end: selectionEnd }, maxLength } = buffer
   const { start, end } = interim ?? { start: selectionStart, end: selectionEnd }
   const before = value.slice(0, start)
   const after = value.slice(end)
@@ -42,10 +43,9 @@ function writeSpeech(editor: HTMLTextAreaElement, text: string, update: (value: 
   const followSpeech = !interim || selectionStart === interim.caret && selectionEnd === interim.caret
   const nextValue = before + insertion + after
   const shiftSelection = (offset: number) => offset <= start ? offset : offset >= end ? offset + nextValue.length - value.length : caret
-  // Commit the controlled value before repositioning the cursor so React preserves subsequent typing.
-  if (nextValue !== value) flushSync(() => update(nextValue))
-  editor.setSelectionRange(followSpeech ? caret : shiftSelection(selectionStart), followSpeech ? caret : shiftSelection(selectionEnd))
-  if (followSpeech && caret === nextValue.length) editor.scrollTop = editor.scrollHeight
+  buffer.value = nextValue
+  buffer.selection = { start: followSpeech ? caret : shiftSelection(selectionStart), end: followSpeech ? caret : shiftSelection(selectionEnd) }
+  buffer.scrollToEnd = followSpeech && caret === nextValue.length
   return { start, end: start + insertion.length, caret }
 }
 
@@ -140,14 +140,24 @@ export function Recall({
       dictationEditor.current = live
       voice.start(field, (finalText, interimText) => {
         if (dictationEditor.current !== live) return
-        const apply = (text: string) => update(() => text)
+        const buffer: NoteBuffer = {
+          value: editor.value, maxLength: editor.maxLength, scrollToEnd: false,
+          selection: { start: editor.selectionStart, end: editor.selectionEnd },
+        }
         if (finalText) {
-          if (!live.editedInterim) writeSpeech(editor, finalText, apply, live.interim)
+          if (!live.editedInterim) writeSpeech(buffer, finalText, live.interim)
           live.interim = undefined
           live.editedInterim = false
         }
-        if (interimText && !live.editedInterim) live.interim = writeSpeech(editor, interimText, apply, live.interim)
-        selections.current[field] = { start: editor.selectionStart, end: editor.selectionEnd }
+        if (interimText && !live.editedInterim) live.interim = writeSpeech(buffer, interimText, live.interim)
+        // Apply the confirmed words and live preview together before moving the caret.
+        const { value, selection } = buffer
+        if (value !== editor.value) flushSync(() => update(() => value))
+        if (editor.selectionStart !== selection.start || editor.selectionEnd !== selection.end) {
+          editor.setSelectionRange(selection.start, selection.end)
+        }
+        if (buffer.scrollToEnd) editor.scrollTop = editor.scrollHeight
+        selections.current[field] = selection
       }, [revision.name, ...codingVocabulary])
     }
     return <>

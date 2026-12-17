@@ -547,6 +547,8 @@ test('streams dictation into notes, follows the cursor, and preserves text on in
   await page.addInitScript(() => {
     type FixtureResult = { resultIndex: number; results: { isFinal: boolean; 0: { transcript: string } }[] }
     class FixtureRecognition {
+      static async available() { return 'available' }
+      processLocally = false
       phrases: { phrase: string }[] = []
       onstart?: () => void
       onresult?: (event: FixtureResult) => void
@@ -566,6 +568,7 @@ test('streams dictation into notes, follows the cursor, and preserves text on in
           })
           return
         }
+        document.documentElement.dataset.speechMode = this.processLocally ? 'local' : 'browser'
         window.addEventListener('fixture-speech-result', this.result)
         window.addEventListener('fixture-microphone-denied', this.denied)
         window.addEventListener('fixture-speech-network-error', this.networkFailed)
@@ -594,6 +597,7 @@ test('streams dictation into notes, follows the cursor, and preserves text on in
   await checkpointNote.fill('Typed trigger.')
   await page.getByRole('button', { name: 'Dictate Checkpoint recall note' }).click()
   await expect(page.getByText('Listening…', { exact: true })).toBeVisible()
+  await expect(page.locator('html')).toHaveAttribute('data-speech-mode', 'local')
   await expect(page.locator('html')).toHaveAttribute('data-dictation-hints', /Two Sum.*time complexity/)
   await expect(page.getByRole('button', { name: 'Complete revision', exact: true })).toBeDisabled()
   const speak = (transcript: string, isFinal: boolean) => page.evaluate(({ transcript, isFinal }) => {
@@ -620,6 +624,7 @@ test('streams dictation into notes, follows the cursor, and preserves text on in
   await speak('Captured before interruption.', false)
   await page.evaluate(() => window.dispatchEvent(new Event('fixture-speech-network-error')))
   await expect(page.getByText('Listening…', { exact: true })).toBeVisible()
+  await expect(page.locator('html')).toHaveAttribute('data-speech-mode', 'browser')
   const followupRecall = page.getByRole('textbox', { name: 'Q1 recall note', exact: true })
   await expect(followupRecall).toHaveValue('Captured before interruption.')
   await speak('Continued after reconnecting.', true)

@@ -8,6 +8,7 @@ type Recognition = {
   continuous: boolean
   interimResults: boolean
   lang: string
+  processLocally?: boolean
   phrases?: SpeechPhrase[]
   onstart: (() => void) | null
   onresult: ((event: SpeechEvent) => void) | null
@@ -17,11 +18,15 @@ type Recognition = {
   stop(): void
   abort(): void
 }
-type RecognitionConstructor = new () => Recognition
+type RecognitionConstructor = {
+  new (): Recognition
+  available?(options: { langs: string[]; processLocally: boolean }): Promise<string>
+}
 type Capture = {
   field: string
   update: SpeechUpdate
   vocabulary: readonly string[]
+  useLocal: boolean
   recognition?: Recognition
   interim: string
   failures: number
@@ -48,18 +53,29 @@ function releaseRecognition(capture: Capture) {
 
 export function useDictation() {
   const running = useRef<Capture | undefined>(undefined)
-  const hintsUnsupported = useRef(false)
+  const localAvailable = useRef(false)
+  const hintsUnsupported = useRef({ local: false, browser: false })
   const [state, setState] = useState<{ field: string; phase: 'starting' | 'listening' | 'reconnecting' | 'stopping' }>()
   const [message, setMessage] = useState<{ field: string; text: string }>()
   const available = Boolean(recognitionConstructor())
 
-  useEffect(() => () => {
-    const capture = running.current
-    if (!capture) return
-    running.current = undefined
-    window.clearTimeout(capture.restartTimer)
-    window.clearTimeout(capture.stopTimer)
-    releaseRecognition(capture)
+  useEffect(() => {
+    let mounted = true
+    async function checkLocalRecognition() {
+      const recognition = recognitionConstructor()
+      const status = await recognition?.available?.({ langs: [navigator.language || 'en-US'], processLocally: true })
+      if (mounted) localAvailable.current = status === 'available'
+    }
+    void checkLocalRecognition().catch(() => { /* The regular browser engine remains available. */ })
+    return () => {
+      mounted = false
+      const capture = running.current
+      if (!capture) return
+      running.current = undefined
+      window.clearTimeout(capture.restartTimer)
+      window.clearTimeout(capture.stopTimer)
+      releaseRecognition(capture)
+    }
   }, [])
 
   function preserveInterim(capture: Capture) {
@@ -113,20 +129,22 @@ export function useDictation() {
     try { recognition = new SpeechRecognition() }
     catch { finish(capture, 'The microphone could not start. Try keyboard dictation.'); return }
     capture.recognition = recognition
-    const finalized = new Set<number>()
+    let finalized = 0
     const started = performance.now()
     const isCurrent = () => running.current === capture && capture.recognition === recognition
     recognition.continuous = true
     recognition.interimResults = true
     recognition.lang = navigator.language || 'en-US'
+    const mode = capture.useLocal && 'processLocally' in recognition ? 'local' : 'browser'
+    if (mode === 'local') recognition.processLocally = true
 
     const Phrase = (window as Window & { SpeechRecognitionPhrase?: new (phrase: string, boost: number) => SpeechPhrase }).SpeechRecognitionPhrase
     let usingHints = false
-    if (!hintsUnsupported.current && Phrase && capture.vocabulary.length && 'phrases' in recognition) {
+    if (!hintsUnsupported.current[mode] && Phrase && capture.vocabulary.length && 'phrases' in recognition) {
       try {
         recognition.phrases = capture.vocabulary.map(phrase => new Phrase(phrase, 3))
         usingHints = true
-      } catch { hintsUnsupported.current = true }
+      } catch { hintsUnsupported.current[mode] = true }
     }
     function retry(error?: string) {
       if (!isCurrent()) return
@@ -135,13 +153,20 @@ export function useDictation() {
         return
       }
       if (usingHints && (error === 'phrases-not-supported' || error === 'aborted' || error === 'startup')) {
-        hintsUnsupported.current = true
+        hintsUnsupported.current[mode] = true
       }
-      // Reopen promptly after a normal browser timeout. Back off when starts fail repeatedly.
-      if (performance.now() - started > 2000 || finalized.size) capture.failures = 0
-      const delay = Math.min(4000, 150 * 2 ** capture.failures)
+      const established = performance.now() - started > 2000 || finalized > 0
+      if (established) capture.failures = 0
+      // Hand off immediately when a healthy session ends. Back off on repeated failures.
+      const endedNormally = !error || error === 'no-speech'
+      const delay = endedNormally && established ? 0 : Math.min(4000, 150 * 2 ** capture.failures)
       capture.failures += 1
       reconnect(capture, delay)
+    }
+    function fallBackToBrowser() {
+      capture.useLocal = false
+      localAvailable.current = false
+      reconnect(capture, 0)
     }
 
     recognition.onstart = () => {
@@ -151,23 +176,28 @@ export function useDictation() {
       if (!isCurrent()) return
       const final: string[] = []
       const interim: string[] = []
-      for (let i = 0; i < event.results.length; i++) {
+      // Final results precede interim results and never change within one recognition session.
+      for (let i = finalized; i < event.results.length; i++) {
         const result = event.results[i]
         if (!result.isFinal) interim.push(result[0].transcript)
-        else if (!finalized.has(i)) {
-          finalized.add(i)
+        else {
+          finalized = i + 1
           final.push(result[0].transcript)
         }
       }
       const text = final.join(' ').trim()
       const preview = interim.join(' ').trim()
-      if (!text && !preview) return
+      if (!text && (!preview || preview === capture.interim)) return
       capture.failures = 0
       capture.interim = preview
       capture.update(text, preview)
     }
     recognition.onerror = ({ error }) => {
       if (!isCurrent()) return
+      if (mode === 'local' && !capture.stopping && (error === 'language-not-supported' || error === 'service-not-allowed' || error === 'network')) {
+        fallBackToBrowser()
+        return
+      }
       if (error === 'no-speech' || error === 'aborted' || error === 'network' || (usingHints && error === 'phrases-not-supported')) {
         retry(error)
         return
@@ -183,13 +213,14 @@ export function useDictation() {
     try { recognition.start() }
     catch (error) {
       if (usingHints || error instanceof DOMException && error.name === 'InvalidStateError') retry('startup')
+      else if (mode === 'local') fallBackToBrowser()
       else finish(capture, 'The microphone could not start. Try again or use keyboard dictation.')
     }
   }
 
   function start(field: string, update: SpeechUpdate, vocabulary: readonly string[]) {
     if (running.current) return
-    const capture: Capture = { field, update, vocabulary, interim: '', failures: 0, stopping: false }
+    const capture: Capture = { field, update, vocabulary, useLocal: localAvailable.current, interim: '', failures: 0, stopping: false }
     running.current = capture
     setMessage(undefined)
     setState({ field, phase: 'starting' })
