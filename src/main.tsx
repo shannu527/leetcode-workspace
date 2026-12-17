@@ -26,16 +26,29 @@ type Theme = 'day' | 'night' | 'system'
 const clientId = import.meta.env.VITE_GOOGLE_CLIENT_ID ?? ''
 const googleConfigured = hostedGoogle || Boolean(clientId)
 const navigation = [
-  { label: 'Overview', icon: LayoutGrid },
-  { label: 'Today’s Revisions', icon: CalendarDays },
-  { label: 'Quick Revision', icon: Zap },
-  { label: 'New Problems', icon: PlusCircle },
-  { label: 'Daily Activity', icon: CalendarCheck },
-  { label: 'Performance Analytics', icon: Activity },
-  { label: 'Revision History', icon: HistoryIcon },
-  { label: 'Weekly Planning', icon: CalendarRange },
-  { label: 'Settings', icon: SettingsIcon },
+  { label: 'Overview', slug: 'overview', icon: LayoutGrid },
+  { label: 'Today’s Revisions', slug: 'today', icon: CalendarDays },
+  { label: 'Quick Revision', slug: 'quick-revision', icon: Zap },
+  { label: 'New Problems', slug: 'new-problems', icon: PlusCircle },
+  { label: 'Daily Activity', slug: 'daily-activity', icon: CalendarCheck },
+  { label: 'Performance Analytics', slug: 'analytics', icon: Activity },
+  { label: 'Revision History', slug: 'history', icon: HistoryIcon },
+  { label: 'Weekly Planning', slug: 'weekly-planning', icon: CalendarRange },
+  { label: 'Settings', slug: 'settings', icon: SettingsIcon },
 ] as const
+function pageFromUrl(): Destination {
+  const slug = new URLSearchParams(location.search).get('view')
+  return navigation.find(item => item.slug === slug)?.label ?? 'Overview'
+}
+
+function pageUrl(destination: Destination) {
+  const url = new URL(location.href)
+  url.hash = ''
+  if (destination === 'Overview') url.searchParams.delete('view')
+  else url.searchParams.set('view', navigation.find(item => item.label === destination)!.slug)
+  return url
+}
+
 function themePreference(): Theme {
   const stored = localStorage.getItem('slate-theme')
   return stored === 'day' || stored === 'night' ? stored : 'system'
@@ -54,7 +67,7 @@ function App() {
   const [choices, setChoices] = useState<{ id: string; name: string }[]>([])
   const [needsCreate, setNeedsCreate] = useState(false)
   const [identityReady, setIdentityReady] = useState(false)
-  const [page, setPage] = useState<Destination>('Overview')
+  const [page, setPage] = useState<Destination>(pageFromUrl)
   const [collapsed, setCollapsed] = useState(false)
   const [mobileNav, setMobileNav] = useState(false)
   const [date, setDate] = useState(todayAt)
@@ -198,11 +211,30 @@ function App() {
     progressBase.current = undefined
     assessmentBase.current = undefined
   }
+  useEffect(() => {
+    function restorePage() {
+      const destination = pageFromUrl()
+      if (destination === page) return
+      if (lock.current || (dirty && !window.confirm('Discard the unsaved revision draft?'))) {
+        history.pushState(null, '', pageUrl(page))
+        return
+      }
+      resetDraft()
+      setSelected(undefined)
+      setPage(destination)
+      setMessage(undefined)
+      setMobileNav(false)
+    }
+    window.addEventListener('popstate', restorePage)
+    return () => window.removeEventListener('popstate', restorePage)
+  }, [page, dirty])
+
   function go(destination: Destination) {
     if (destination === page) { setMobileNav(false); return }
     if (busy || !leaveDraft()) return
     resetDraft()
     setSelected(undefined)
+    history.pushState(null, '', pageUrl(destination))
     setPage(destination)
     setMessage(undefined)
     setMobileNav(false)
@@ -212,6 +244,7 @@ function App() {
     if (busy || !leaveDraft()) return
     resetDraft()
     setSelected(revision.id)
+    if (page !== 'Quick Revision') history.pushState(null, '', pageUrl('Quick Revision'))
     setPage('Quick Revision')
     setMessage(undefined)
     window.scrollTo(0, 0)
@@ -231,6 +264,7 @@ function App() {
       resetDraft()
       setSelected(undefined)
       selectWeek(weekStart(todayAt()))
+      history.replaceState(null, '', pageUrl('Overview'))
       setPage('Overview')
     }
     setWorkbook(id)
@@ -329,6 +363,7 @@ function App() {
       if (hostedGoogle) await disconnectHostedGoogle()
       else forgetGoogleSession()
       setWorkbook(''); setTracker(emptyTracker); setReviewRange(undefined); setSession(undefined); setChoices([]); setNeedsCreate(false)
+      history.replaceState(null, '', pageUrl('Overview'))
       resetDraft(); setSelected(undefined); setPage('Overview'); setMessage(undefined)
     })
   }
@@ -451,8 +486,12 @@ function App() {
     {mobileNav && <button className="mobile-scrim" aria-label="Close navigation" onClick={() => setMobileNav(false)} />}
     <aside id="workspace-sidebar" className={'sidebar' + (mobileNav ? ' mobile-open' : '')}>
       <nav className="sidebar-nav" aria-label="Workspace">
-        {navigation.map(({ label, icon: Icon }) => <button key={label} className={page === label ? 'nav-active' : ''} title={label} aria-current={page === label ? 'page' : undefined}
-          onClick={() => go(label)}><Icon size={18} /><span>{label}</span></button>)}
+        {navigation.map(({ label, icon: Icon }) => <a key={label} href={pageUrl(label).href} className={page === label ? 'nav-active' : ''} title={label} aria-current={page === label ? 'page' : undefined}
+          onClick={event => {
+            if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+            event.preventDefault()
+            go(label)
+          }}><Icon size={18} /><span>{label}</span></a>)}
       </nav>
       <div className="sidebar-footer">
         <button className="footer-theme" onClick={() => go('Settings')} title="Appearance"><span className="footer-theme-icon">{theme === 'night' ? <Moon size={17} /> : theme === 'day' ? <Sun size={17} /> : <Monitor size={17} />}</span><span><strong>Appearance</strong><small>{theme[0].toUpperCase() + theme.slice(1)} theme</small></span><ChevronDown size={14} /></button>

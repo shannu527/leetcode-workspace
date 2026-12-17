@@ -4,7 +4,7 @@ import { ArrowRight, Check, ChevronLeft, Clipboard, Clock3, Download, ExternalLi
 import { combinedCatalog, searchCatalog } from './catalog'
 import {
   type Completion, type Draft, type Problem, type Registration, type Revision, type SavedReview, type SavedTimer, type Tracker,
-  activeRevisions, addDays, aggregate, CHECKPOINTS, CODING_RESULTS, type CodingResult, dateLabel, dateRange, dateValid, daysOf, emptyRecallNotes, FOLLOW_UPS, hasRecallNotes, isSlow, RECALL_NOTE_LIMIT,
+  activeRevisions, addDays, aggregate, CHECKPOINTS, CHECKPOINT_RECALL_LIMIT, CODING_RESULTS, type CodingResult, dateLabel, dateRange, dateValid, daysOf, emptyRecallNotes, FOLLOW_UPS, hasRecallNotes, isSlow, RECALL_NOTE_LIMIT,
   mockCandidate, pending, recallPoint, recommendations, score, timerElapsed, timerMinutes, todayAt, tracked, validatePlan, weakest,
 } from './model'
 import { CompletionStatus, DifficultyLabel, Empty, format, Notice, RevisionRow, Section } from './ui'
@@ -41,11 +41,14 @@ export function Recall({
   const locked = busy
   const notes = value.recallNotes ?? emptyRecallNotes()
   const checkpointLabels = CHECKPOINTS.map((label, i) => 'C' + (i + 1) + '. ' + label)
+  const checkpointRecall = notes.checkpointRecall ?? notes.checkpoints.flatMap((note, i) =>
+    note.trim() ? [checkpointLabels[i] + ': ' + note] : []).join('\n\n')
   const reviewNotes = draft.review?.notes ?? review?.notes ?? emptyRecallNotes()
   const voice = useDictation()
   const [transcripts, setTranscripts] = useState<Record<string, string>>({})
+  const [selections, setSelections] = useState<Record<string, { start: number; end: number }>>({})
   const [expanded, setExpanded] = useState<Record<string, boolean>>({})
-  const noteDrag = useRef<{ pointer: number; startY: number; height: number; note: HTMLTextAreaElement }>(undefined)
+  const noteDrag = useRef<{ pointer: number; startY: number; height: number; direction: number; note: HTMLTextAreaElement }>(undefined)
   const writingDisabled = busy || !canSave || Boolean(voice.state) || Object.values(transcripts).some(text => text.trim())
   function resizeControl(field: string, label: string) {
     return <button type="button" className="dictation-button"
@@ -56,6 +59,7 @@ export function Recall({
         setExpanded(current => ({ ...current, [field]: !current[field] }))
       }}>
       {expanded[field] ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
+      {field === 'checkpoint-recall' && (expanded[field] ? 'Shrink' : 'Expand')}
     </button>
   }
   const focusReview = useRef(false)
@@ -76,11 +80,12 @@ export function Recall({
         }
         const note = review?.notes[kind === 'checks' ? 'checkpoints' : 'followups'][i]
         const correction = note?.trim() ? '\nReview note: ' + note.trim() : ''
-        return label + ': ' + (values[i].trim() || '(blank)') + result + correction
+        return label + (kind === 'followups' ? ': ' + (values[i].trim() || '(blank)') : '') + result + correction
       }).join('\n')
     try {
       await navigator.clipboard.writeText([
         '#' + revision.number + ' ' + revision.name,
+        ...(checkpointRecall.trim() ? ['Recall note:\n' + checkpointRecall.trim()] : []),
         lines('checks', checkpointLabels, notes.checkpoints),
         lines('followups', FOLLOW_UPS, notes.followups),
         ...(completion?.codingResult ? ['Coding result: ' + CODING_RESULTS[completion.codingResult]] : []),
@@ -95,6 +100,11 @@ export function Recall({
     const microphone = voice.state?.field === field ? voice.state : undefined
     const transcript = transcripts[field] ?? ''
     const combined = (previous: string, text: string) => previous + (previous && !/\s$/.test(previous) ? ' ' : '') + text
+    const selection = selections[field] ?? { start: note.length, end: note.length }
+    const before = note.slice(0, selection.start)
+    const after = note.slice(selection.end)
+    const inserted = combined(before, transcript.trim())
+    const nextNote = inserted + (after && !/^[\s.,;:!?)]/.test(after) ? ' ' : '') + after
     const setTranscript = (text: string) => setTranscripts(current => ({ ...current, [field]: text }))
     const dictate = () => {
       if (microphone) { voice.stop(); return }
@@ -104,28 +114,33 @@ export function Recall({
       })
     }
     return <>
-      <div className="recall-note-entry">
+      <div className={'recall-note-entry' + (field === 'checkpoint-recall' ? ' checkpoint-recall-entry' : '')}>
+        {field === 'checkpoint-recall' && <label className="note-label" htmlFor={field}>Recall note</label>}
         <div className="resizable-note">
-          <textarea id={field} ref={field === 'review-C1' ? firstReviewNote : undefined} rows={expanded[field] ? 8 : rows}
-            aria-label={label} placeholder={field === 'general' ? 'Additional observations' : field.startsWith('review') ? 'Correction or missed point' : 'Recall note'}
+          <textarea id={field} ref={field === 'review-C1' ? firstReviewNote : undefined} rows={expanded[field] ? rows + 6 : rows}
+            aria-label={label} placeholder={field === 'checkpoint-recall' ? 'Explain your full approach, from brute force to edge cases.' : field === 'general' ? 'Additional observations' : field.startsWith('review') ? 'Correction or missed point' : 'Recall note'}
             maxLength={maxLength} readOnly={disabled} value={note}
+            onSelect={event => {
+              const { selectionStart: start, selectionEnd: end } = event.currentTarget
+              setSelections(current => ({ ...current, [field]: { start, end } }))
+            }}
             onChange={event => { const text = event.target.value; update(() => text) }} />
-          <div className="note-resize-edge" aria-hidden="true"
+          {(['bottom', 'top', 'left', 'right'] as const).map(edge => <div key={edge} className={'note-resize-edge edge-' + edge} aria-hidden="true"
             onPointerDown={event => {
               if (event.button !== 0 || !event.isPrimary) return
               const note = event.currentTarget.parentElement?.querySelector('textarea')
               if (!note) return
               event.preventDefault()
               event.currentTarget.setPointerCapture(event.pointerId)
-              noteDrag.current = { pointer: event.pointerId, startY: event.clientY, height: note.offsetHeight, note }
+              noteDrag.current = { pointer: event.pointerId, startY: event.clientY, height: note.offsetHeight, direction: edge === 'top' ? -1 : 1, note }
             }}
             onPointerMove={event => {
               const drag = noteDrag.current
-              if (drag?.pointer === event.pointerId) drag.note.style.height = `${Math.max(40, drag.height + event.clientY - drag.startY)}px`
+              if (drag?.pointer === event.pointerId) drag.note.style.height = `${Math.max(40, drag.height + (event.clientY - drag.startY) * drag.direction)}px`
             }}
             onLostPointerCapture={event => {
               if (noteDrag.current?.pointer === event.pointerId) noteDrag.current = undefined
-            }} />
+            }} />)}
         </div>
         <div className="note-tools">
           {voice.available && !disabled && <button type="button" className="dictation-button"
@@ -134,6 +149,7 @@ export function Recall({
             disabled={Boolean(voice.state && !microphone) || microphone?.phase === 'stopping'}
             onClick={dictate}>
             {microphone ? <Square size={15} aria-hidden="true" /> : <Mic size={17} aria-hidden="true" />}
+            {field === 'checkpoint-recall' && (microphone ? 'Stop' : 'Dictate')}
           </button>}
           {resizeControl(field, label)}
         </div>
@@ -145,13 +161,18 @@ export function Recall({
         <div className="form-actions">
           <button type="button" className="button secondary compact" disabled={Boolean(microphone)} onClick={() => setTranscript('')}>Discard</button>
           <button type="button" className="button primary compact"
-            disabled={disabled || Boolean(microphone) || !transcript.trim() || combined(note, transcript.trim()).length > maxLength}
+            disabled={disabled || Boolean(microphone) || !transcript.trim() || nextNote.length > maxLength}
             onClick={() => {
-              update(previous => combined(previous, transcript.trim()))
+              update(() => nextNote)
               setTranscript('')
-            }}>Insert</button>
+              const editor = document.getElementById(field) as HTMLTextAreaElement | null
+              requestAnimationFrame(() => {
+                editor?.focus()
+                editor?.setSelectionRange(inserted.length, inserted.length)
+              })
+            }}>Insert at cursor</button>
         </div>
-        {combined(note, transcript.trim()).length > maxLength && <p className="helper">Shorten the dictated text to fit this note.</p>}
+        {nextNote.length > maxLength && <p className="helper">Shorten the dictated text to fit this note.</p>}
       </div>}
       {microphone && <div className="dictation-status">
         <span role="status">{microphone.phase === 'listening' ? 'Listening…' : microphone.phase === 'starting' ? 'Starting microphone…' : 'Finishing…'}</span>
@@ -212,12 +233,16 @@ export function Recall({
         }
       })
     }
-    return <div key={point} className="recall-item">
-      <div className={'check-option' + state}>{label}</div>
+    return <div key={point} className={'recall-item' + (kind === 'checks' ? ' checkpoint-item' : '')}>
+      {kind === 'followups' && <div className={'check-option' + state}>{label}</div>}
       <div className="point-notes">
-        <div className="point-note">
+        {kind === 'checks' ? <div className={'check-option' + state}>{label}</div> : <div className="point-note">
           <label className="note-label" htmlFor={'recall-' + point}>Recall note</label>
           {noteEditor('recall-' + point, label + ' recall note', note, locked, updateNote)}
+        </div>}
+        <div className="point-note">
+          <label className="note-label" htmlFor={'review-' + point}>Review note</label>
+          {noteEditor('review-' + point, label + ' review note', reviewNotes[noteKind][i], busy || (!completion && value.predicted === null), updateReview)}
         </div>
         <fieldset className={'recall-result' + state} aria-label={label + ' recall result'}>
           <legend className="note-label">Recall result</legend>
@@ -238,10 +263,6 @@ export function Recall({
             </button>
           </div>
         </fieldset>
-        <div className="point-note">
-          <label className="note-label" htmlFor={'review-' + point}>Review note</label>
-          {noteEditor('review-' + point, label + ' review note', reviewNotes[noteKind][i], busy || (!completion && value.predicted === null), updateReview)}
-        </div>
       </div>
     </div>
   })
@@ -263,7 +284,7 @@ export function Recall({
         <CompletionStatus revision={revision} completion={completion} />
       </div>
       {!completion && <Section title="Revision timer" className="revision-timer">
-        <span className="timer-display" role="timer" aria-label="Elapsed time">{elapsedLabel}</span>
+        <span aria-hidden="true">⏱️</span><span className="timer-display" role="timer" aria-label="Elapsed time">{elapsedLabel}</span>
         <button type="button" className="button secondary" disabled={busy || !canSave} onClick={toggleTimer}>
           {activeTimer ? 'Pause timer' : timer ? 'Resume timer' : 'Start timer'}
         </button>
@@ -275,6 +296,15 @@ export function Recall({
       </Section>
       <div className="recall-assessment">
         <Section title="Recall checkpoints" action={<span className="pill">{score(value.checks)} / 8</span>}>
+          <div className="checkpoint-recall">
+            {noteEditor('checkpoint-recall', 'Checkpoint recall note', checkpointRecall, locked,
+              update => change(current => ({ ...current, recallNotes: {
+                ...(current.recallNotes ?? emptyRecallNotes()), checkpointRecall: update(checkpointRecall),
+              } })), CHECKPOINT_RECALL_LIMIT, 6)}
+            {!completion && <div className="form-actions">
+              <button type="button" className="button primary" disabled={writingDisabled} onClick={saveProgress}><Save size={16} /> Save progress</button>
+            </div>}
+          </div>
           <div className="check-list">{assessment('checks', checkpointLabels)}</div>
         </Section>
         <Section title="Permanent follow-ups" action={<span className="pill">{score(value.followups)} / 5</span>}>
@@ -315,7 +345,6 @@ export function Recall({
         </div>
       </Section>
       {!completion && <div className="form-actions">
-        <button type="button" className="button primary" disabled={writingDisabled} onClick={saveProgress}><Save size={16} /> Save progress</button>
         <button type="button" className="button secondary" disabled={writingDisabled} onClick={event => {
           if (event.currentTarget.form?.reportValidity()) void save(false)
         }}><Save size={16} /> Complete revision</button>

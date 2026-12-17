@@ -15,7 +15,8 @@ export type Revision = {
 }
 export const FOLLOW_UPS = ['Q1', 'Q2', 'Q3', 'Q4', 'Q5'] as const
 export const RECALL_NOTE_LIMIT = 1000
-export type RecallNotes = { checkpoints: string[]; followups: string[] }
+export const CHECKPOINT_RECALL_LIMIT = 12000
+export type RecallNotes = { checkpoints: string[]; followups: string[]; checkpointRecall?: string }
 export type SavedReview = { version: string; notes: RecallNotes }
 export type ReviewDraft = { baseVersion: string; attempt: string; notes: RecallNotes }
 
@@ -28,11 +29,12 @@ export function validRecallNotes(value: unknown): value is RecallNotes {
   const notes = value as Partial<RecallNotes>
   const valid = (items: unknown, size: number) => Array.isArray(items) && items.length === size &&
     items.every(item => typeof item === 'string' && item.length <= RECALL_NOTE_LIMIT)
-  return valid(notes.checkpoints, CHECKPOINTS.length) && valid(notes.followups, FOLLOW_UPS.length)
+  return valid(notes.checkpoints, CHECKPOINTS.length) && valid(notes.followups, FOLLOW_UPS.length) &&
+    (notes.checkpointRecall === undefined || typeof notes.checkpointRecall === 'string' && notes.checkpointRecall.length <= CHECKPOINT_RECALL_LIMIT)
 }
 
 export function hasRecallNotes(notes?: RecallNotes) {
-  return Boolean(notes && [...notes.checkpoints, ...notes.followups].some(note => note.trim()))
+  return Boolean(notes && [notes.checkpointRecall ?? notes.checkpoints.join(' '), ...notes.followups].some(note => note.trim()))
 }
 
 export function recallPoint(kind: 'checks' | 'followups', index: number) {
@@ -140,7 +142,7 @@ export function validateDraft(draft: Draft, revision: Revision, tracker: Tracker
   if (draft.checks.length !== 8 || draft.followups.length !== 5) return 'The assessment is incomplete.'
   if (draft.partial && !validPartialRecall(draft.partial, draft.checks, draft.followups)) return 'Review the marks for partially right items.'
   if (draft.codingResult !== undefined && !isCodingResult(draft.codingResult)) return 'Choose a valid coding result.'
-  if (draft.recallNotes && !validRecallNotes(draft.recallNotes)) return 'Use up to 1,000 characters per recall note.'
+  if (draft.recallNotes && !validRecallNotes(draft.recallNotes)) return 'Use up to 12,000 characters for checkpoint recall and 1,000 per follow-up.'
   if (draft.notes.length > 5000) return 'Use up to 5,000 characters in Revision notes.'
   if (!draft.notes.trim() && !hasRecallNotes(draft.recallNotes)) return 'Add a checkpoint note, follow-up note, or general revision note.'
   return ''
